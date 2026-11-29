@@ -38,14 +38,17 @@ export function embedBootstrap(sessionId?: string): string {
     'if(!want){hide();return}',
     'var candidates=["session:"+want,"session:session-"+want];',
     'function row(){for(var i=0;i<candidates.length;i++){var el=document.querySelector("[data-row-key=\""+candidates[i]+"\"]");if(el)return el}return null}',
-    'function expand(){var rows=document.querySelectorAll("[data-row-key^=\"workspace:\"][aria-expanded=\"false\"]");for(var i=0;i<rows.length;i++){var ch=rows[i].querySelector("[class*=chevron]")||rows[i];try{ch.click()}catch(e){}}}',
+    // Expand every collapsed Workspace: the toggle may be the row itself or a child.
+    'function expand(){var els=document.querySelectorAll(\'[data-row-key^="workspace:"] [aria-expanded="false"],[aria-expanded="false"][data-row-key^="workspace:"]\');for(var i=0;i<els.length;i++){try{els[i].click()}catch(e){}}}',
+    // Reveal Sessions the browser keeps behind its "Show N more sessions" row.
+    'function more(){var all=document.querySelectorAll("button,[role=button],a");for(var i=0;i<all.length;i++){var t=all[i].textContent||"";if(/Show\\s+\\d+\\s+more\\s+sessions/i.test(t)){try{all[i].click()}catch(e){}return}}}',
     'var tick=0,clicks=0;',
     'var timer=setInterval(function(){',
     '  var hit=row();',
     '  var tree=document.querySelector(\'[data-row-key^="workspace:"]\');',
     '  if(!hit){',
-    '    if(!tree){return}',  // wait for the workspace tree before counting
-    '    tick+=1;if(tick%3===0){expand()}if(tick>120){clearInterval(timer)}return',
+    '    if(!tree){return}', // wait for the workspace tree before counting
+    '    tick+=1;if(tick%2===0){expand();more()}if(tick>150){clearInterval(timer)}return',
     '  }',
     '  if(hit.getAttribute("aria-selected")==="true"){clearInterval(timer);hide();return}',
     '  var target=hit.querySelector("[class*=title]")||hit;try{target.click()}catch(e){}',
