@@ -95,17 +95,23 @@ const DEFAULTS = {
 }
 
 /**
- * Settings-page schema. Authentication inputs are volatile: the proxy re-reads
- * them on every request, so saving a public URL applies without a restart.
- * The listener address is read once at activation — changing it needs a reload.
+ * Settings-page schema. Every field is volatile so the configuration page can
+ * read and write it: the Host exposes only volatile fields to settings pages,
+ * and an activation-time field that stays non-volatile renders blank and makes
+ * the page unsaveable. Authentication inputs are re-read on every request, so
+ * saving them applies without a restart; the listener inputs are read once at
+ * activation, so they apply after a Host restart.
  */
 export const Config = z.object({
   enabled: z.boolean().default(DEFAULTS.enabled)
-    .description('Start the loopback proxy at activation. Off by default; changing it takes a Host restart.'),
+    .description('Start the loopback proxy at activation. Off by default; changing it takes a Host restart.')
+    .volatile(),
   listenHost: z.string().default(DEFAULTS.listenHost)
-    .description('Listen address of the proxy. Loopback only unless allowRemoteListen is set.'),
+    .description('Listen address of the proxy. Loopback only unless allowRemoteListen is set.')
+    .volatile(),
   listenPort: z.natural().min(1).max(65535).default(DEFAULTS.listenPort)
-    .description('Loopback port your tunnel forwards to.'),
+    .description('Loopback port your tunnel forwards to.')
+    .volatile(),
   publicUrl: z.string().default(DEFAULTS.publicUrl)
     .description('Public HTTPS root the tunnel publishes, e.g. https://dsh.example.com/. Needed for the desktop bootstrap.')
     .volatile(),
@@ -116,7 +122,8 @@ export const Config = z.object({
     .description('On 401 for GET /, redirect once to the Host-minted tokenized URL.')
     .volatile(),
   allowRemoteListen: z.boolean().default(DEFAULTS.allowRemoteListen)
-    .description('Allow a non-loopback listen address. Only for a host-local tunnel that cannot dial loopback.'),
+    .description('Allow a non-loopback listen address. Only for a host-local tunnel that cannot dial loopback.')
+    .volatile(),
   bootstrapMaxPerMinute: z.natural().min(1).max(120).default(DEFAULTS.bootstrapMaxPerMinute)
     .description('Redirect budget per peer per minute; stops a rejected cookie from ping-ponging.')
     .volatile(),

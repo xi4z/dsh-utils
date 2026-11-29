@@ -664,7 +664,7 @@ DSH Web 有三道门，任意一道都会把远端挡在外面：
 | `bootstrapMaxPerMinute` | `6` | 每个来源每分钟的跳转预算，防止 cookie 被拒时来回跳 |
 | `logAuthCookie` | `true` | 把宿主刚签发的 `dsh-auth-*` cookie 回显到宿主日志 |
 
-`publicUrl`、`strategy`、`autoBootstrap`、`bootstrapMaxPerMinute`、`autoSignIn`、`signInMaxPerMinute`、`logAuthCookie` 是 volatile 字段，保存即生效；`enabled`、`listenHost`、`listenPort`、`allowRemoteListen` 在激活时读取，改了要重启宿主。
+全部字段都是 volatile：DSH 的设置文档只把 volatile 字段暴露给配置页，非 volatile 字段在页面上读不到值、保存还会被宿主拒绝，所以这一行没有「只读字段」。`publicUrl`、`strategy`、`autoBootstrap`、`bootstrapMaxPerMinute`、`autoSignIn`、`signInMaxPerMinute`、`logAuthCookie` 保存即生效；`enabled`、`listenHost`、`listenPort`、`allowRemoteListen` 在激活时读取，保存后会写进 profile 的 `cordis.patch.yml`，重启宿主才生效。
 
 ### 直接端口自动登录
 
@@ -748,7 +748,7 @@ location / {
 
 宿主半侧只有一个空 `apply()`，`client.js` 提供全部界面。`packages/ui/package.json` 声明 `dsh.client` 并导出 `./client`；patch 的 `utils-ui` 行挂裸包名，DSH 的客户端扫描器因此把 `client.js` 挂在这一行。六个宿主行不声明 `dsh.client`。
 
-- 配置页：`plugins.row.config`，key 是 `@xi4z/dsh-utils#<行 id>`；utils-agents 一页含「递归技能发现 / 模型可见性 / 预设与技能仓库」三块，审批门控、QQ 审批卡片、通知与反向代理入口各一页。反向代理页可直接改监听端口、公网地址、界面策略与日志选项，保存即生效（`listenHost`/`listenPort` 需重启宿主）。每个配置区的「保存」旁有「恢复默认」：一次点击只对本区 `user` 层出现过的字段发 `unset`，回落到宿主的 base／默认值；本节没有用户覆盖时按钮置灰。技能列表超过 8 个默认折叠，避免把下面的配置区挤下去。
+- 配置页：`plugins.row.config`，key 是 `@xi4z/dsh-utils#<行 id>`；utils-agents 一页含「递归技能发现 / 模型可见性 / 预设与技能仓库」三块，审批门控、QQ 审批卡片、通知与反向代理入口各一页。反向代理页可直接改监听端口、公网地址、界面策略与日志选项：界面策略、公网地址、自动登录与日志选项保存即生效，`enabled`/`listenHost`/`listenPort`/`allowRemoteListen` 保存后要重启宿主。每个配置区的「保存」旁有「恢复默认」：一次点击只对本区 `user` 层出现过的字段发 `unset`，回落到宿主的 base／默认值；本节没有用户覆盖时按钮置灰。技能列表超过 8 个默认折叠，避免把下面的配置区挤下去。
 - 右侧栏：`sidebar.right.pane.tab` 的 `utils-agents` 面板，路由全部由 `@xi4z/dsh-utils-utils-agents` 提供。
 - 两套 Deploy Key 的保存/清除、技能仓库配置、版本检查与自动安装都在这个面板里。
 - 保存失败会指出「哪里出错」并带回宿主的真实原因：状态行先给区名（如「反向代理入口」）和这次保存涉及的字段；宿主消息点名字段时（schema 拒绝通常写成 `Config field "publicUrl" is not volatile`），该字段直接标成「出错位置」，并在字段下方显示红字标记。页面直接调 `settings.mutate`，`settings/conflict`（并显示两端的 revision）、`settings/rejected` 等失败原文照原样带出；走共享表单、宿主只回布尔值时没有原因可显示，页面改为提示检查该组件是否已在宿主里激活。技能开关同样先显示技能名与原因再还原。写失败后条目被重载或 revision 变化时，刷新页面再保存即可。

@@ -99,7 +99,7 @@ window.__ModuleLoader__.load({
     const REMOTE_FIELDS = [
       { key: 'enabled', label: '启用反向代理', kind: 'boolean', hint: '在本机回环端口起代理，隧道转发到这里；默认关闭，改完要重启宿主（「直接端口自动登录」不受它影响）。' },
       { key: 'listenHost', label: '监听地址', kind: 'text', hint: '默认 127.0.0.1；非回环地址必须同时打开「允许非回环监听」。改了要重启宿主。' },
-      { key: 'listenPort', label: '本机监听端口', kind: 'number', min: 1, max: 65535, hint: '隧道转发到这个固定端口。Desktop 的上游端口每次启动随机，代理逐请求跟随，不受影响。' },
+      { key: 'listenPort', label: '本机监听端口', kind: 'number', min: 1, max: 65535, hint: '隧道转发到这个固定端口。Desktop 的上游端口每次启动随机，代理逐请求跟随，不受影响。保存即写入配置，但要重启宿主才生效。' },
       { key: 'publicUrl', label: '公网地址', kind: 'text', hint: '浏览器实际打开的 http(s) 根地址，如 https://dsh.example.com/。首次登录会跳到宿主为它签发的 token 地址，必须与这里完全一致。' },
       {
         key: 'strategy', label: '界面策略', kind: 'select',
@@ -113,7 +113,7 @@ window.__ModuleLoader__.load({
       { key: 'autoBootstrap', label: '自动引导首次登录（隧道）', kind: 'boolean', hint: '经代理进来的首页 401 时跳一次到宿主签发的 token 地址；关掉就只能用启动行打印的地址。' },
       { key: 'autoSignIn', label: '直接端口自动登录', kind: 'boolean', hint: '不走隧道、直接打开宿主端口（如 127.0.0.1:3080）时，用宿主自己的 launch token 换 cookie；与上面总开关无关。' },
       { key: 'signInMaxPerMinute', label: '直接端口跳转上限', kind: 'number', min: 1, max: 600, hint: '浏览器拒收 cookie 时的兜底预算，每分钟每个来源。' },
-      { key: 'allowRemoteListen', label: '允许非回环监听', kind: 'boolean', hint: '代理会改写 Host/Origin 栅栏，所以默认只监听回环；只在隧道拨不到回环时才打开。' },
+      { key: 'allowRemoteListen', label: '允许非回环监听', kind: 'boolean', hint: '代理会改写 Host/Origin 栅栏，所以默认只监听回环；只在隧道拨不到回环时才打开。保存后要重启宿主才生效。' },
       { key: 'bootstrapMaxPerMinute', label: '每分钟跳转上限', kind: 'number', min: 1, max: 120, hint: '每个来源每分钟最多引导几次，防止 cookie 被拒时来回跳。' },
       { key: 'logAuthCookie', label: '日志回显 cookie', kind: 'boolean', hint: '把宿主刚签发的 dsh-auth-* 写进宿主日志；那是一枚可用的会话凭据，排障后建议关掉。' },
     ]

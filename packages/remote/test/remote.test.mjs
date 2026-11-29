@@ -546,3 +546,18 @@ test('the cookie echo can be turned off', async () => {
     await new Promise((resolve) => upstream.close(resolve))
   }
 })
+
+// The settings page renders every Config field and validates the whole draft on
+// save, so a non-volatile field would come back blank from the Host (settings
+// pages only see volatile fields) and make every save fail.
+test('every settings-page field is volatile so the page can read and write it', async () => {
+  const { Config } = await import('../lib/index.js')
+  const serialized = Config.toJSON()
+  const resolve = (node) => (typeof node === 'number' ? serialized.refs[node] : node)
+  const root = resolve(serialized.uid)
+  const dict = root?.dict ?? {}
+  assert.ok(Object.keys(dict).length > 0, 'the schema declares fields')
+  for (const [key, ref] of Object.entries(dict)) {
+    assert.equal(resolve(ref)?.meta?.volatile, true, `field "${key}" must be volatile`)
+  }
+})

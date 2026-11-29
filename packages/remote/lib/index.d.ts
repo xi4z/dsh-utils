@@ -52,30 +52,33 @@ export interface RemoteConfig {
     readonly signInMaxPerMinute?: MaybeRef<number>;
 }
 /**
- * Settings-page schema. Authentication inputs are volatile: the proxy re-reads
- * them on every request, so saving a public URL applies without a restart.
- * The listener address is read once at activation — changing it needs a reload.
+ * Settings-page schema. Every field is volatile so the configuration page can
+ * read and write it: the Host exposes only volatile fields to settings pages,
+ * and an activation-time field that stays non-volatile renders blank and makes
+ * the page unsaveable. Authentication inputs are re-read on every request, so
+ * saving them applies without a restart; the listener inputs are read once at
+ * activation, so they apply after a Host restart.
  */
 export declare const Config: z<Schemastery.ObjectS<NoInfer<{
-    enabled: z<boolean, boolean, "defined">;
-    listenHost: z<string, string, "defined">;
-    listenPort: z<number, number, "defined">;
+    enabled: z<boolean, boolean, "volatile-defined">;
+    listenHost: z<string, string, "volatile-defined">;
+    listenPort: z<number, number, "volatile-defined">;
     publicUrl: z<string, string, "volatile-defined">;
     strategy: z<"preserve-desktop-ui" | "passthrough" | "auto", "preserve-desktop-ui" | "passthrough" | "auto", "volatile-defined">;
     autoBootstrap: z<boolean, boolean, "volatile-defined">;
-    allowRemoteListen: z<boolean, boolean, "defined">;
+    allowRemoteListen: z<boolean, boolean, "volatile-defined">;
     bootstrapMaxPerMinute: z<number, number, "volatile-defined">;
     logAuthCookie: z<boolean, boolean, "volatile-defined">;
     autoSignIn: z<boolean, boolean, "volatile-defined">;
     signInMaxPerMinute: z<number, number, "volatile-defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
-    enabled: z<boolean, boolean, "defined">;
-    listenHost: z<string, string, "defined">;
-    listenPort: z<number, number, "defined">;
+    enabled: z<boolean, boolean, "volatile-defined">;
+    listenHost: z<string, string, "volatile-defined">;
+    listenPort: z<number, number, "volatile-defined">;
     publicUrl: z<string, string, "volatile-defined">;
     strategy: z<"preserve-desktop-ui" | "passthrough" | "auto", "preserve-desktop-ui" | "passthrough" | "auto", "volatile-defined">;
     autoBootstrap: z<boolean, boolean, "volatile-defined">;
-    allowRemoteListen: z<boolean, boolean, "defined">;
+    allowRemoteListen: z<boolean, boolean, "volatile-defined">;
     bootstrapMaxPerMinute: z<number, number, "volatile-defined">;
     logAuthCookie: z<boolean, boolean, "volatile-defined">;
     autoSignIn: z<boolean, boolean, "volatile-defined">;
