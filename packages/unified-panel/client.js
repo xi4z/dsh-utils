@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-unified-panel',
+  id: '@xi4z/dsh-utils-unified-panel',
   factory: require => {
     var module = { exports: {} };
     var exports = module.exports;
