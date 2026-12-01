@@ -1,6 +1,6 @@
 {
   "name": "@xi4z/dsh-utils-unified-panel",
-  "version": "0.18.3",
+  "version": "1.0.0",
   "description": "dsh-utils component: every device’s recent DSH sessions injected into the native Workspace tree, with the remote conversation opened in the app.",
   "license": "MIT",
   "author": "xi4z",

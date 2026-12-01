@@ -236,7 +236,7 @@ const NOTIFY_VALUE = {
   approvalTemplate: '',
 }
 
-function fakeCtx({ served = ['dsh-approval-policy', 'dsh-notify', 'dsh-remote', 'utils-agents'], agentsValue, approvalValue, notifyValue, remoteValue, agentsOptions, approvalOptions, notifyOptions, remoteOptions, skillOptions, panelOptions, workbenchOptions, remote } = {}) {
+function fakeCtx({ served = ['dsh-approval-policy', 'dsh-notify', 'dsh-remote', 'dsh-retry', 'utils-agents'], agentsValue, approvalValue, notifyValue, remoteValue, retryOptions, agentsOptions, approvalOptions, notifyOptions, remoteOptions, skillOptions, panelOptions, workbenchOptions, remote } = {}) {
   const agentsForm = fakeForm(agentsValue ?? {
     minDepth: 1,
     maxDepth: 8,
@@ -279,6 +279,14 @@ function fakeCtx({ served = ['dsh-approval-policy', 'dsh-notify', 'dsh-remote', 
     bootstrapMaxPerMinute: 6,
     logAuthCookie: true,
   }, remoteOptions)
+  const retryForm = fakeForm({
+    enabled: true,
+    patterns: ['upstream SSE stream'],
+    maxRetries: 3,
+    initialDelayMs: 1000,
+    maxDelayMs: 15000,
+    jitterRatio: 0.2,
+  }, retryOptions)
   const registrations = []
   const tabTypes = []
   const effects = []
@@ -289,6 +297,7 @@ function fakeCtx({ served = ['dsh-approval-policy', 'dsh-notify', 'dsh-remote', 
         if (namespace === 'utils-agents') return agentsForm
         if (namespace === 'dsh-notify') return notifyForm
         if (namespace === 'dsh-remote') return remoteForm
+        if (namespace === 'dsh-retry') return retryForm
         return approvalForm
       },
       whileServed: (namespaces, register) => {
@@ -320,7 +329,7 @@ function fakeCtx({ served = ['dsh-approval-policy', 'dsh-notify', 'dsh-remote', 
     },
   }
   // The former skills / skill-panel / utils-agents forms are one namespace now.
-  return { ctx, agentsForm, skillForm: agentsForm, panelForm: agentsForm, workbenchForm: agentsForm, approvalForm, notifyForm, remoteForm, registrations, tabTypes, effects }
+  return { ctx, agentsForm, skillForm: agentsForm, panelForm: agentsForm, workbenchForm: agentsForm, approvalForm, notifyForm, remoteForm, retryForm, registrations, tabTypes, effects }
 }
 /** Load the browser half and mount it against the fake host. */
 async function mountClient(options) {
@@ -364,6 +373,7 @@ test('the client half registers one configuration page per mounted row', async (
     'plugins.row.config:@xi4z/dsh-utils#dsh-approval-policy',
     'plugins.row.config:@xi4z/dsh-utils#dsh-notify',
     'plugins.row.config:@xi4z/dsh-utils#dsh-remote',
+    'plugins.row.config:@xi4z/dsh-utils#dsh-retry',
     'plugins.row.config:@xi4z/dsh-utils#utils-agents',
   ])
 })
@@ -387,6 +397,31 @@ test('remote page: fixed listen port, public URL and the tunnel switches are edi
   assert.equal(remoteForm.calls.length, 1)
   assert.deepEqual(remoteForm.calls[0].ops, [{ op: 'set', path: ['enabled'], value: true }])
   assert.equal(remoteForm.calls[0].revision, 7)
+})
+
+test('retry page: switches, matcher lines and backoff bounds are editable', async () => {
+  const { registrations, retryForm } = await mountClient()
+  const page = registrations.find(({ options }) => options.key === '@xi4z/dsh-utils#dsh-retry').component
+
+  let tree = render(createElement(page, {}))
+  assert.equal(textOf(tree).includes('上游流失败重试'), true)
+  assert.equal(fieldControl(tree, '匹配的错误文本').props.value, 'upstream SSE stream')
+  assert.equal(fieldControl(tree, '每步额外重试次数').props.value, '3')
+  assert.equal(fieldControl(tree, '首次退避（毫秒）').props.value, '1000')
+  assert.equal(fieldControl(tree, '退避上限（毫秒）').props.value, '15000')
+  assert.equal(fieldControl(tree, '退避抖动（0–1）').props.value, '0.2')
+
+  fieldControl(tree, '匹配的错误文本').props.onChange({ target: { value: 'upstream SSE stream\nstream ended before' } })
+  fieldControl(tree, '每步额外重试次数').props.onChange({ target: { value: '5' } })
+  fieldControl(tree, '退避抖动（0–1）').props.onChange({ target: { value: '0.35' } })
+  tree = render(createElement(page, {}))
+  await clickSave(tree)
+  assert.equal(retryForm.calls.length, 1)
+  assert.deepEqual(retryForm.calls[0].ops, [
+    { op: 'set', path: ['patterns'], value: ['upstream SSE stream', 'stream ended before'] },
+    { op: 'set', path: ['maxRetries'], value: 5 },
+    { op: 'set', path: ['jitterRatio'], value: 0.35 },
+  ])
 })
 
 test('registration follows the namespaces the Host serves', async () => {

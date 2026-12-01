@@ -33,7 +33,7 @@ const COMPONENTS = [
   { dir: 'approval-qq', name: `${BUNDLE}-approval-qq`, row: 'dsh-approval-qq', client: false },
   { dir: 'notify', name: `${BUNDLE}-notify`, row: 'dsh-notify', client: false },
   { dir: 'remote', name: `${BUNDLE}-remote`, row: 'dsh-remote', client: false },
-  { dir: 'unified-panel', name: `${BUNDLE}-unified-panel`, row: 'unified-panel', client: true },
+  { dir: 'retry', name: `${BUNDLE}-retry`, row: 'dsh-retry', client: false },
   { dir: 'utils-agents', name: `${BUNDLE}-utils-agents`, row: 'utils-agents', client: false },
   { dir: 'ui', name: `${BUNDLE}-ui`, row: 'utils-ui', client: true },
 ]

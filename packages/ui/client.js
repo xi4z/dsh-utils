@@ -21,6 +21,7 @@ window.__ModuleLoader__.load({
     const APPROVAL_NS = 'dsh-approval-policy'
     const NOTIFY_NS = 'dsh-notify'
     const REMOTE_NS = 'dsh-remote'
+    const RETRY_NS = 'dsh-retry'
     const AGENTS_NS = 'utils-agents'
     const WB_TAB = 'utils-agents'
     const ORIGINS = [
@@ -118,6 +119,15 @@ window.__ModuleLoader__.load({
       { key: 'logAuthCookie', label: '日志回显 cookie', kind: 'boolean', hint: '把宿主刚签发的 dsh-auth-* 写进宿主日志；那是一枚可用的会话凭据，排障后建议关掉。' },
     ]
 
+    const RETRY_FIELDS = [
+      { key: 'enabled', label: '启用自动重试', kind: 'boolean', hint: '关闭后所有失败都按原样结束，不额外重试。' },
+      { key: 'patterns', label: '匹配的错误文本', kind: 'lines', hint: '每行一个不区分大小写的子串；失败消息命中任意一行才重试。默认 upstream SSE stream。' },
+      { key: 'maxRetries', label: '每步额外重试次数', kind: 'number', min: 0, max: 100, hint: '同一个 turn/step 最多额外重试几次；0 = 不补重试。' },
+      { key: 'initialDelayMs', label: '首次退避（毫秒）', kind: 'number', min: 1, hint: '第一次重试前的等待；之后按 2 倍递增。' },
+      { key: 'maxDelayMs', label: '退避上限（毫秒）', kind: 'number', min: 1, hint: '单次等待的上限，不会超过它。' },
+      { key: 'jitterRatio', label: '退避抖动（0–1）', kind: 'number', min: 0, max: 1, step: 'any', hint: '0 = 不打散；0.2 = 每次等待在 ±20% 内随机，避免多会话同时重试。' },
+    ]
+
     const AGENTS_FIELDS = [
       { key: 'maxBytes', label: '单文件大小上限（字节）', kind: 'number', min: 1024, hint: '读取和写入都受这个上限约束；超过时面板会提示。' },
       { key: 'presetDirs', label: '额外预设目录', kind: 'lines', hint: '每行一个绝对路径；目录下每个子目录视为一个预设。' },
@@ -213,7 +223,9 @@ window.__ModuleLoader__.load({
           const raw = String(draft[field.key]).trim()
           if (raw === '') throw new Error(`“${field.label}”不能为空。`)
           const number = Number(raw)
-          if (!Number.isInteger(number)) throw new Error(`“${field.label}”必须是整数。`)
+          const whole = field.step !== 'any'
+          if (!Number.isFinite(number)) throw new Error(`“${field.label}”必须是${whole ? '整数' : '数字'}。`)
+          if (whole && !Number.isInteger(number)) throw new Error(`“${field.label}”必须是整数。`)
           if (field.min !== undefined && number < field.min) throw new Error(`“${field.label}”不得小于 ${field.min}。`)
           if (field.max !== undefined && number > field.max) throw new Error(`“${field.label}”不得大于 ${field.max}。`)
           next[field.key] = number
@@ -703,7 +715,7 @@ window.__ModuleLoader__.load({
         h('input', {
           className: 'dsu-input', key: 'input',
           type: field.kind === 'number' ? 'number' : 'text',
-          ...(field.kind === 'number' ? { min: field.min, max: field.max, step: 1 } : {}),
+          ...(field.kind === 'number' ? { min: field.min, max: field.max, step: field.step ?? 1 } : {}),
           value: draft[field.key] ?? '', disabled: readOnly,
           onChange: (event) => update(field.key, event.target.value),
         }),
@@ -2613,6 +2625,7 @@ window.__ModuleLoader__.load({
       const approvalForm = ctx.configForms.get(APPROVAL_NS)
       const notifyForm = ctx.configForms.get(NOTIFY_NS)
       const remoteForm = ctx.configForms.get(REMOTE_NS)
+      const retryForm = ctx.configForms.get(RETRY_NS)
       let agentsForm = null
       try {
         agentsForm = ctx.configForms.get(AGENTS_NS) || null
@@ -2623,6 +2636,7 @@ window.__ModuleLoader__.load({
         approvalForm.dispose()
         notifyForm.dispose()
         remoteForm.dispose()
+        retryForm.dispose()
         if (agentsForm) agentsForm.dispose()
       }, 'dsh-utils: configuration forms')
       const ApprovalRowPage = RowPage({
@@ -2639,6 +2653,11 @@ window.__ModuleLoader__.load({
         form: remoteForm, fields: REMOTE_FIELDS, ns: REMOTE_NS, directMutate, describeSecrets,
         title: '反向代理入口',
         intro: '给自备隧道一个固定的本机入口：改写 Host/Origin 后转发给 DSH Web；desktop 保留原版界面并自动引导首次登录。宿主自己端口上的 401 由「直接端口自动登录」处理，与代理开关无关。状态见 http://127.0.0.1:<本机监听端口>/_dsh_utils_remote/status（仅本机可读）。',
+      })
+      const RetryRowPage = RowPage({
+        form: retryForm, fields: RETRY_FIELDS, ns: RETRY_NS, directMutate, describeSecrets,
+        title: '上游流失败重试',
+        intro: '模型流以上游错误（例如网关的 upstream SSE stream failed）结束时，在同一个 agent step 内按有界指数退避自动重试；官方 llm-retry 先按 provider 策略处理，这里只补命中文本的那一段。每次重试都是一次新的计费请求。',
       })
       // The merged utils-agents row page carries the former recursive-discovery,
       // skill-panel and preset pages: one config form, three sections.
@@ -2686,7 +2705,7 @@ window.__ModuleLoader__.load({
 
       // Each component owns one page, keyed the way the Plugins page addresses a
       // row's configuration: `${bundle}#${rowId}`.
-      ctx.effect(() => ctx.configForms.whileServed([APPROVAL_NS, NOTIFY_NS, REMOTE_NS, AGENTS_NS], (served) => {
+      ctx.effect(() => ctx.configForms.whileServed([APPROVAL_NS, NOTIFY_NS, REMOTE_NS, RETRY_NS, AGENTS_NS], (served) => {
         const offs = []
         if (served.has(APPROVAL_NS)) {
           offs.push(ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
@@ -2702,6 +2721,11 @@ window.__ModuleLoader__.load({
           offs.push(ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
             name: 'plugins.row.config', key: `${BUNDLE}#${REMOTE_NS}`,
           }, RemoteRowPage)))
+        }
+        if (served.has(RETRY_NS)) {
+          offs.push(ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
+            name: 'plugins.row.config', key: `${BUNDLE}#${RETRY_NS}`,
+          }, RetryRowPage)))
         }
         if (served.has(AGENTS_NS) && AgentsRowPage !== null) {
           offs.push(ctx.slots.inject('plugins.row.config', () => ctx.slots.register({

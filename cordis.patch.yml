@@ -26,6 +26,11 @@
 #                          answering the first 401 on GET / with the tokenized
 #                          URL the Host itself minted (the desktop shell never
 #                          prints one). Holds no credential and forges no cookie.
+#   dsh-retry            — bounded retry for upstream stream failures: when a
+#                          model stream ends with a configured message (default
+#                          the gateway's "upstream SSE stream failed"), the same
+#                          agent step is retried with exponential backoff
+#                          (3 extra attempts) instead of ending the turn.
 #   utils-ui             — the browser half shared by every row above: the
 #                          configuration page for each row and the utils-agents
 #                          sidebar panel. Its host half is an empty marker; the
@@ -146,8 +151,12 @@
         # 把宿主刚签发的 dsh-auth-* cookie 回显到日志（它是一枚活的会话凭据，
         # 只写本机日志；不想留痕就关掉）。
         logAuthCookie: true
-    - id: unified-panel
-      name: '@xi4z/dsh-utils-unified-panel'
+    # 上游流失败的有界兜底重试：官方 llm-retry 先按 provider 策略跑，这里只补
+    # 命中配置文本的那一段（默认 upstream SSE stream）。
+    - id: dsh-retry
+      name: '@xi4z/dsh-utils-retry'
       config: {}
+    # 跨机会话面板（unified-panel）暂时移出发布链，源码保留在 packages/unified-panel；
+    # 恢复时把它的挂载行加回这里并重新发布。
     - id: utils-ui
       name: '@xi4z/dsh-utils-ui'

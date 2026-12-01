@@ -9,6 +9,7 @@ DeepSeek Harness 的工具 bundle。根包 `@xi4z/dsh-utils` 只做拼装：`cor
 | QQ 审批卡片 | `dsh-approval-qq` | `@xi4z/dsh-utils-approval-qq` | 把待审批请求推成 QQ 卡片（markdown + 允许／拒绝按钮），按钮点击回填审批结论 |
 | 会话通知 | `dsh-notify` | `@xi4z/dsh-utils-notify` | 会话结束 / 等授权 / 等回答时经 Gotify 网关推送，带设备名 |
 | 反向代理入口 | `dsh-remote` | `@xi4z/dsh-utils-remote` | 本机回环反代：Host/Origin 改写后转发给 DSH Web，供自备隧道发布界面；desktop profile 保持原版桌面 UI 并由宿主自举首次鉴权 |
+| 上游流失败重试 | `dsh-retry` | `@xi4z/dsh-utils-retry` | 模型流以配置的上游错误（默认 `upstream SSE stream`）结束时，在同一个 agent step 内按有界指数退避自动重试 |
 | 浏览器界面 | `utils-ui` | `@xi4z/dsh-utils-ui` | 各宿主行的配置页 + 右侧栏 utils-agents 面板；宿主侧只有空 `apply()` |
 
 ## 安装
@@ -51,7 +52,7 @@ pnpm pack --pack-destination dist
     "@xi4z/dsh-utils-approval-qq": "link:/abs/path/dsh-utils/packages/approval-qq",
     "@xi4z/dsh-utils-notify": "link:/abs/path/dsh-utils/packages/notify",
     "@xi4z/dsh-utils-remote": "link:/abs/path/dsh-utils/packages/remote",
-    "@xi4z/dsh-utils-unified-panel": "link:/abs/path/dsh-utils/packages/unified-panel",
+    "@xi4z/dsh-utils-retry": "link:/abs/path/dsh-utils/packages/retry",
     "@xi4z/dsh-utils-utils-agents": "link:/abs/path/dsh-utils/packages/utils-agents",
     "@xi4z/dsh-utils-ui": "link:/abs/path/dsh-utils/packages/ui"
   }
@@ -748,20 +749,46 @@ location / {
 
 宿主半侧只有一个空 `apply()`，`client.js` 提供全部界面。`packages/ui/package.json` 声明 `dsh.client` 并导出 `./client`；patch 的 `utils-ui` 行挂裸包名，DSH 的客户端扫描器因此把 `client.js` 挂在这一行。六个宿主行不声明 `dsh.client`。
 
-- 配置页：`plugins.row.config`，key 是 `@xi4z/dsh-utils#<行 id>`；utils-agents 一页含「递归技能发现 / 模型可见性 / 预设与技能仓库」三块，审批门控、QQ 审批卡片、通知与反向代理入口各一页。反向代理页可直接改监听端口、公网地址、界面策略与日志选项：界面策略、公网地址、自动登录与日志选项保存即生效，`enabled`/`listenHost`/`listenPort`/`allowRemoteListen` 保存后要重启宿主。每个配置区的「保存」旁有「恢复默认」：一次点击只对本区 `user` 层出现过的字段发 `unset`，回落到宿主的 base／默认值；本节没有用户覆盖时按钮置灰。技能列表超过 8 个默认折叠，避免把下面的配置区挤下去。
+- 配置页：`plugins.row.config`，key 是 `@xi4z/dsh-utils#<行 id>`；utils-agents 一页含「递归技能发现 / 模型可见性 / 预设与技能仓库」三块，审批门控、QQ 审批卡片、通知、反向代理入口与上游流失败重试各一页。反向代理页可直接改监听端口、公网地址、界面策略与日志选项：界面策略、公网地址、自动登录与日志选项保存即生效，`enabled`/`listenHost`/`listenPort`/`allowRemoteListen` 保存后要重启宿主。每个配置区的「保存」旁有「恢复默认」：一次点击只对本区 `user` 层出现过的字段发 `unset`，回落到宿主的 base／默认值；本节没有用户覆盖时按钮置灰。技能列表超过 8 个默认折叠，避免把下面的配置区挤下去。
 - 右侧栏：`sidebar.right.pane.tab` 的 `utils-agents` 面板，路由全部由 `@xi4z/dsh-utils-utils-agents` 提供。
 - 两套 Deploy Key 的保存/清除、技能仓库配置、版本检查与自动安装都在这个面板里。
 - 保存失败会指出「哪里出错」并带回宿主的真实原因：状态行先给区名（如「反向代理入口」）和这次保存涉及的字段；宿主消息点名字段时（schema 拒绝通常写成 `Config field "publicUrl" is not volatile`），该字段直接标成「出错位置」，并在字段下方显示红字标记。页面直接调 `settings.mutate`，`settings/conflict`（并显示两端的 revision）、`settings/rejected` 等失败原文照原样带出；走共享表单、宿主只回布尔值时没有原因可显示，页面改为提示检查该组件是否已在宿主里激活。技能开关同样先显示技能名与原因再还原。写失败后条目被重载或 revision 变化时，刷新页面再保存即可。
 
 停用 `utils-ui` 只失去界面与面板，六个宿主行继续工作。
 
-## 组件七：unified-panel（跨机会话）
+## 组件七：上游流失败重试
 
-宿主半侧提供 `GET /api/unified/sessions`（SSH 或本地聚合各机 `~/.dsh/sessions`）和 `POST /api/unified/decide`（把审批转发到那台机器的 bridge）。浏览器半侧**不替换工作区栏**，而是把远端会话注入 `ctx.sessions.list` / `ctx.workspaces.list` 的快照：每台设备一个虚拟根，按会话真实 `cwd` 逐级生成工作区（`腾讯云` → `root` → `.dsh` → …），标题只用目录名，不加空格缩进。Workspaces 的视图选项切到 **Workspace Tree（按工作区树）** 后由原生缩进展开；点击伪造会话在捕获阶段被拦下，转到 `main` 槽的 `unified-remote` 面板，用 `?embed=1&session=` 在中间区域打开远端会话。
+模型供应商前面若有网关（例如 opencode2api 这类 OpenAI 兼容桥），上游连接中途断开时它会在流里回一条 `upstream SSE stream failed: …` 错误。宿主把这类终止错误归成 `PI_AI_ERROR`（除非错误尾巴恰好带 transport 字样），而 `@deepseek-ai/dsh-llm-retry` 的默认 normal 策略只重试 `EMPTY_RESPONSE`、`RATE_LIMIT`、`SERVER`、`TIMEOUT`、`TRANSPORT`，于是转身就结束整个 turn。本组件在宿主的 `agent/request-error` waterfall 上补一段有界重试，让同一个 step 重发一次。
 
-配置：包根的 `peers.json`（**不提交**，模板见 `peers.example.json`）或行配置里的 `peers`；每台 `{ name, transport: "ssh" | "local", target | dshHome, web: { url }, bridge: { port, token } }`。`web.url` 是该机 DSH Web 的可达地址，缺它就只列会话、不打开画面。
+行为：
 
-注意：注入是客户端模拟，依赖 `SessionSummary` / `WorkspaceView` 的形状和 `data-row-key`，DSH 客户端升级可能失效；伪造工作区上的原生菜单（重命名 / 删除 / 在文件夹中显示）仍会打到宿主。
+- 只处理 `agent/request-error` 上的失败；`signal` 已中止或 failure code 是 `ABORTED` 时原样放行。
+- 失败消息（大小写不敏感）命中 `patterns` 里任意一条才重试；默认 `upstream SSE stream`，同时覆盖 `upstream SSE stream ended before a terminal event`。
+- 重试预算按 agent + turn + step 计：同一个 step 最多补 `maxRetries` 次，换 turn 或换 step 后重新计数。
+- 等待是 1s → 2s → 4s … 的有界指数退避（上限 `maxDelayMs`，默认 15s，带 `jitterRatio` 抖动）；turn 取消或插件卸载会立刻中断等待。
+- 官方 `llm-retry` 先跑：provider 策略覆盖的 code 由它处理；它不再重试时才轮到本组件。因此 `TRANSPORT` 这类失败可能是「官方 5 次 + 这里 3 次」。
+- 不写 session log；失败的 attempt 本来就有 `assistant/attempt` 记录，重试请求按同一份 durable 历史重建。每次重试都是一次新的计费请求。
+
+配置：
+
+| 字段 | 默认 | 含义 |
+|---|---|---|
+| `enabled` | `true` | 总开关；关闭后所有失败原样结束 |
+| `patterns` | `["upstream SSE stream"]` | 不区分大小写的失败消息子串；显式清空 = 不匹配任何失败 |
+| `maxRetries` | `3` | 同一个 agent + turn + step 的额外重试次数 |
+| `initialDelayMs` | `1000` | 第一次退避；之后按 2 倍递增 |
+| `maxDelayMs` | `15000` | 单次等待上限 |
+| `jitterRatio` | `0.2` | 每次等待在 ±jitterRatio 内随机，避免多会话同时重试 |
+
+### 暂时移除：跨机会话（unified-panel）
+
+`unified-panel`（原「组件七」：SSH/本地聚合各机会话、把远端会话注入工作区树、用 `?embed=1&session=` 在中间区域打开远端画面）从 1.0.0 起**暂时不挂载、不发布**：它依赖的 `data-row-key` / 客户端快照形状还在变，先移出发布链避免拖住 bundle 升级。
+
+源码与文档仍保留在 `packages/unified-panel/`（含 `peers.example.json`，不含 `peers.json`）。恢复时：
+
+1. 在 `cordis.patch.yml` 的 `dsh-retry` 行后加回 `unified-panel` 行；
+2. 把 `unified-panel` 加回根 `package.json` 的 dependencies、`scripts/release.mjs` 的 `COMPONENTS` 与 `test/layout.test.mjs` 的 `COMPONENTS`；
+3. 跑 `pnpm install --lockfile-only`、`pnpm check && pnpm test`，升版本并重新发布。
 
 ## 包结构
 
@@ -780,12 +807,12 @@ location / {
     ├── approval-qq/          @xi4z/dsh-utils-approval-qq      行 dsh-approval-qq
     ├── notify/               @xi4z/dsh-utils-notify
     ├── remote/               @xi4z/dsh-utils-remote            行 dsh-remote
-    ├── unified-panel/        @xi4z/dsh-utils-unified-panel  行 unified-panel + client.js
+    ├── retry/                @xi4z/dsh-utils-retry          行 dsh-retry
     ├── utils-agents/         @xi4z/dsh-utils-utils-agents   行 utils-agents
     └── ui/                   @xi4z/dsh-utils-ui             行 utils-ui + client.js
 ```
 
-`packages/<名>/` 各自是标准插件包（`src/index.ts` + `locale/` + `package.json`），与根包同版本发布。
+`packages/<名>/` 各自是标准插件包（`src/index.ts` + `locale/` + `package.json`），与根包同版本发布。`packages/unified-panel/` 仍留在仓库里，但暂时不挂载、不计入发布链（见上一节「暂时移除」）。
 
 ## 开发
 

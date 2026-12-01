@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Upstream stream retry",
+    "description": "Retries an agent step whose model stream failed with a configured upstream error (for example the gateway's upstream SSE failure), with bounded exponential backoff."
+  }
+}
