@@ -94,6 +94,7 @@ export function normalizePublicUrl(value) {
 export function rewriteRequestHeaders(headers, upstream, upgrade = false) {
     const authority = formatAuthority(upstream.host, upstream.port);
     const base = `${upstream.protocol}//${authority}`;
+    const browserAuthority = typeof headers.host === 'string' ? headers.host : undefined;
     const out = {};
     for (const [key, value] of Object.entries(headers)) {
         if (value === undefined)
@@ -103,6 +104,8 @@ export function rewriteRequestHeaders(headers, upstream, upgrade = false) {
             continue;
         if (name.startsWith('x-forwarded-') || name === 'forwarded')
             continue;
+        if (name.startsWith('x-dsh-'))
+            continue;
         if (!upgrade && HOP_BY_HOP.has(name))
             continue;
         if (upgrade && name !== 'connection' && name !== 'upgrade' && HOP_BY_HOP.has(name))
@@ -110,6 +113,13 @@ export function rewriteRequestHeaders(headers, upstream, upgrade = false) {
         out[name] = value;
     }
     out.host = authority;
+    // The Host the browser used, recorded by the only hop that can vouch for it.
+    // The Host side compares it with the configured public origin before handing
+    // out a launch token, so a request that found the tunnel port directly is
+    // never signed in.
+    if (browserAuthority !== undefined && browserAuthority !== '') {
+        out['x-dsh-forwarded-host'] = browserAuthority;
+    }
     if (typeof out.origin === 'string')
         out.origin = base;
     if (typeof out.referer === 'string')
@@ -146,6 +156,33 @@ export function rewriteLocation(location, upstreamBase, publicOrigin) {
     return location;
 }
 /**
+ * Whether a request named the configured public root.
+ *
+ * The `Host` header is the only thing that distinguishes "came in through the
+ * published origin" from "someone found the tunnel port". It is client-supplied
+ * and therefore forgeable by a crafted client, so this is a speed bump for
+ * browsers and scanners, not an authentication boundary: the port itself must
+ * stay unreachable from the internet.
+ * @param requestHost - raw `Host` header of the incoming request.
+ * @param publicOrigin - configured public origin, e.g. `https://dsh.example.com`.
+ * @returns true when the authorities match after normalisation.
+ */
+export function sameAuthority(requestHost, publicOrigin) {
+    if (typeof requestHost !== 'string')
+        return false;
+    const requested = requestHost.trim().toLowerCase().replace(/\.$/, '');
+    if (requested === '')
+        return false;
+    let expected;
+    try {
+        expected = new URL(publicOrigin).host.toLowerCase().replace(/\.$/, '');
+    }
+    catch {
+        return false;
+    }
+    return expected !== '' && requested === expected;
+}
+/**
  * Whether an unauthenticated index response should be answered with the Host's
  * own tokenized URL. Bounded per peer so a rejected cookie cannot ping-pong.
  * @param input - request facts and the live settings.
@@ -164,6 +201,11 @@ export function shouldBootstrap(input) {
     if (settings.strategy !== 'preserve-desktop-ui' || !settings.autoBootstrap)
         return false;
     if (settings.publicUrl === '')
+        return false;
+    const target = normalizePublicUrl(settings.publicUrl);
+    if (target === undefined)
+        return false;
+    if (!sameAuthority(input.host, target.origin))
         return false;
     return input.recentBootstraps < settings.bootstrapMaxPerMinute;
 }
@@ -319,6 +361,7 @@ export function createProxy(options) {
                 method: request.method,
                 pathname: url.pathname,
                 hasToken: url.searchParams.has('token'),
+                host: request.headers.host,
                 upstreamStatus: upstreamResponse.statusCode ?? 0,
                 settings,
                 recentBootstraps: recent,

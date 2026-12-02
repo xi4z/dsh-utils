@@ -43,6 +43,8 @@ window.__ModuleLoader__.load({
       fakes.clear(); fakeWorkspaces.clear(); fakesVersion += 1
       for (const row of data.rows || []) {
         if (isLocalRow(row)) continue
+        if (row.archived === true) continue
+        if (row.title === undefined || row.title === '') continue
         const host = row.host || '远端'
         const raw = String(row.cwd || row.project || '~').replace(/\/+$/, '')
         const segments = raw.split('/').filter(Boolean)

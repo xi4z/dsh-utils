@@ -121,12 +121,27 @@ export declare function rebaseUrl(value: string, base: string): string;
  * @returns the header value to send downstream.
  */
 export declare function rewriteLocation(location: string, upstreamBase: string, publicOrigin: string): string;
+/**
+ * Whether a request named the configured public root.
+ *
+ * The `Host` header is the only thing that distinguishes "came in through the
+ * published origin" from "someone found the tunnel port". It is client-supplied
+ * and therefore forgeable by a crafted client, so this is a speed bump for
+ * browsers and scanners, not an authentication boundary: the port itself must
+ * stay unreachable from the internet.
+ * @param requestHost - raw `Host` header of the incoming request.
+ * @param publicOrigin - configured public origin, e.g. `https://dsh.example.com`.
+ * @returns true when the authorities match after normalisation.
+ */
+export declare function sameAuthority(requestHost: string | undefined, publicOrigin: string): boolean;
 /** Inputs of the one redirect this proxy is allowed to make on its own. */
 export interface BootstrapInput {
     readonly method: string | undefined;
     readonly pathname: string;
     readonly hasToken: boolean;
     readonly upstreamStatus: number;
+    /** Raw `Host` header, compared against the configured public origin. */
+    readonly host: string | undefined;
     readonly settings: RemoteSettings;
     readonly recentBootstraps: number;
 }

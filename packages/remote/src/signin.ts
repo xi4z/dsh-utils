@@ -20,8 +20,17 @@
  * redirect budget bounds a browser that refuses cookies: once spent, the Host's
  * own response is served and the row warns once.
  *
+ * Requests relayed by the tunnel are marked with the authority the browser
+ * actually used (`x-dsh-forwarded-host`). Only the configured public origin is
+ * signed in anonymously: a request that reached the host through the tunnel but
+ * was addressed to some other name — an exposed tunnel port, say — is left to
+ * the Host's `401`. The marker is client-controlled on a plain TCP tunnel, so
+ * this narrows the blast radius; it does not replace keeping the port closed.
+ *
  * @module dsh-utils/remote/signin
  */
+
+import { sameAuthority } from './proxy.js'
 
 /** Volatile Config fields arrive as live references; `.get()` snapshots them. */
 interface VolatileRef<T> {
@@ -56,10 +65,21 @@ export interface ConnectionLike {
   readonly browserAuth?: BrowserAuthLike
 }
 
-/** The two config fields this half owns. */
+/** The config fields this half owns. */
 export interface SignInConfig {
   readonly autoSignIn?: MaybeRef<boolean>
   readonly signInMaxPerMinute?: MaybeRef<number>
+  /** Public origin the tunnel publishes; only this authority may be signed in. */
+  readonly publicUrl?: MaybeRef<string>
+}
+
+/** Read one request header, tolerating Node's string[] form. */
+function headerValue(headers: unknown, name: string): string | undefined {
+  if (headers === null || typeof headers !== 'object') return undefined
+  const value = (headers as Record<string, unknown>)[name]
+  if (typeof value === 'string') return value
+  if (Array.isArray(value) && typeof value[0] === 'string') return value[0]
+  return undefined
 }
 
 /** Just enough Cordis context to log and register a disposer. */
@@ -144,6 +164,7 @@ export function installSignIn(
   const original = prototype.authorizeIndex
   const budget = createBudget(read(config.signInMaxPerMinute, SIGN_IN_DEFAULTS.signInMaxPerMinute))
   let budgetWarned = false
+  let refusedWarned = false
 
   prototype.authorizeIndex = function authorizeIndex(
     this: BrowserAuthLike,
@@ -157,6 +178,17 @@ export function installSignIn(
       // A request that already carries a token falls through: an invalid one
       // must reach the Host's 401 instead of bouncing back here.
       if (!url.searchParams.has('token')) {
+        const forwardedHost = headerValue(request.headers, 'x-dsh-forwarded-host')
+        if (forwardedHost !== undefined && !sameAuthority(forwardedHost, read(config.publicUrl, ''))) {
+          if (!refusedWarned) {
+            refusedWarned = true
+            logger.warn(
+              `dsh-remote: refusing to sign in a request addressed to ${forwardedHost}; `
+              + 'only the configured publicUrl may be bootstrapped (publish the tunnel behind your reverse proxy)',
+            )
+          }
+          return original.call(this, request, response, secure)
+        }
         if (!budget.admit(Date.now())) {
           if (!budgetWarned) {
             budgetWarned = true

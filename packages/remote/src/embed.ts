@@ -39,7 +39,7 @@ export function embedBootstrap(sessionId?: string): string {
     'var candidates=["session:"+want,"session:session-"+want];',
     'function row(){for(var i=0;i<candidates.length;i++){var el=document.querySelector("[data-row-key=\""+candidates[i]+"\"]");if(el)return el}return null}',
     // Expand every collapsed Workspace: the toggle may be the row itself or a child.
-    'function expand(){var els=document.querySelectorAll(\'[data-row-key^="workspace:"] [aria-expanded="false"],[aria-expanded="false"][data-row-key^="workspace:"]\');for(var i=0;i<els.length;i++){try{els[i].click()}catch(e){}}}',
+    'function expand(){var els=document.querySelectorAll(\'[data-sidebar-list-area] [aria-expanded="false"],[class*=groupSection] [aria-expanded="false"],[data-row-key^="workspace:"] [aria-expanded="false"],[aria-expanded="false"][data-row-key^="workspace:"]\');for(var i=0;i<els.length;i++){try{els[i].click()}catch(e){}}}',
     // Reveal Sessions the browser keeps behind its "Show N more sessions" row.
     'function more(){var all=document.querySelectorAll("button,[role=button],a");for(var i=0;i<all.length;i++){var t=all[i].textContent||"";if(/Show\\s+\\d+\\s+more\\s+sessions/i.test(t)){try{all[i].click()}catch(e){}return}}}',
     'var tick=0,clicks=0;',

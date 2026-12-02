@@ -20,6 +20,13 @@
  * redirect budget bounds a browser that refuses cookies: once spent, the Host's
  * own response is served and the row warns once.
  *
+ * Requests relayed by the tunnel are marked with the authority the browser
+ * actually used (`x-dsh-forwarded-host`). Only the configured public origin is
+ * signed in anonymously: a request that reached the host through the tunnel but
+ * was addressed to some other name — an exposed tunnel port, say — is left to
+ * the Host's `401`. The marker is client-controlled on a plain TCP tunnel, so
+ * this narrows the blast radius; it does not replace keeping the port closed.
+ *
  * @module dsh-utils/remote/signin
  */
 /** Volatile Config fields arrive as live references; `.get()` snapshots them. */
@@ -49,10 +56,12 @@ export interface BrowserAuthLike {
 export interface ConnectionLike {
     readonly browserAuth?: BrowserAuthLike;
 }
-/** The two config fields this half owns. */
+/** The config fields this half owns. */
 export interface SignInConfig {
     readonly autoSignIn?: MaybeRef<boolean>;
     readonly signInMaxPerMinute?: MaybeRef<number>;
+    /** Public origin the tunnel publishes; only this authority may be signed in. */
+    readonly publicUrl?: MaybeRef<string>;
 }
 /** Just enough Cordis context to log and register a disposer. */
 export interface SignInContext {

@@ -63,8 +63,8 @@ function captured() {
 }
 
 /** One index request, optionally carrying a token. */
-function get(url = '/', method = 'GET') {
-  return { method, url, headers: {} }
+function get(url = '/', method = 'GET', headers = {}) {
+  return { method, url, headers }
 }
 
 test('defaults keep sign-in on with a bounded budget', () => {
@@ -84,6 +84,50 @@ test('answers a cookie-less index request with the Host token URL', () => {
   assert.equal(response.state.headers.location, '/?token=tok-abc')
   assert.equal(response.state.headers['cache-control'], 'no-store')
   assert.equal(auth.calls.length, 0, 'the Host exchange must not run for a redirect')
+})
+
+test('signs in a request relayed for the configured public origin', () => {
+  const auth = fakeAuth('tok-abc')
+  installSignIn(fakeContext(), { browserAuth: auth }, { publicUrl: 'https://dsh.example.com/' })
+
+  const response = captured()
+  auth.authorizeIndex(get('/', 'GET', { 'x-dsh-forwarded-host': 'dsh.example.com' }), response)
+
+  assert.equal(response.state.status, 303)
+  assert.equal(response.state.headers.location, '/?token=tok-abc')
+})
+
+test('a relayed request addressed to another authority is left to the Host 401', () => {
+  const auth = fakeAuth('tok-abc')
+  installSignIn(fakeContext(), { browserAuth: auth }, { publicUrl: 'https://dsh.example.com/' })
+
+  const response = captured()
+  auth.authorizeIndex(get('/', 'GET', { 'x-dsh-forwarded-host': '203.0.113.7:6040' }), response)
+
+  assert.equal(auth.calls.length, 1, 'the Host gate must answer, not a launch-token redirect')
+  assert.equal(response.state.status, 401)
+  assert.equal(response.state.headers.location, undefined)
+})
+
+test('a relayed request with no publicUrl fails closed', () => {
+  const auth = fakeAuth('tok-abc')
+  installSignIn(fakeContext(), { browserAuth: auth })
+
+  const response = captured()
+  auth.authorizeIndex(get('/', 'GET', { 'x-dsh-forwarded-host': 'dsh.example.com' }), response)
+
+  assert.equal(response.state.status, 401)
+  assert.equal(response.state.headers.location, undefined)
+})
+
+test('an unmarked request (the Host listener itself) still signs in', () => {
+  const auth = fakeAuth('tok-abc')
+  installSignIn(fakeContext(), { browserAuth: auth }, { publicUrl: 'https://dsh.example.com/' })
+
+  const response = captured()
+  auth.authorizeIndex(get('/'), response)
+
+  assert.equal(response.state.status, 303)
 })
 
 test('leaves an authenticated request to the Host', () => {

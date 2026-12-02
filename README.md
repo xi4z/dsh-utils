@@ -706,6 +706,31 @@ remotePort = 6040
 - 浏览器地址就是 `http://<frps 主机>:6040/`，因此 `publicUrl` 必须一字不差地填这个根地址；
 - `tcp` 类型原样保留浏览器的 Host，代理本来就会改写，**不需要**动 DSH 的 `trustedHosts`。
 
+> **这个端口必须只对本机开放。** frps 会把 `remotePort` 监听在 `0.0.0.0`，直连它等于跳过前面那层反代/SSO。前置 Nginx 就在同一台机器上时，用 nftables 收掉外部来源（`tcp dport 6040 ip saddr != 127.0.0.1 drop`，同机参考 `dsh-guard.service` 的做法），或者干脆用下面的 `stcp`，让 frps 一个公网端口都不开。
+
+想让隧道本身不开放任何公网端口，用 `stcp` + 本机 `visitor`（frps 主机上再跑一个 frpc 只做 visitor）：
+
+```toml
+# PC 的 frpc.toml
+[[proxies]]
+name = "dsh-remote"
+type = "stcp"
+secretKey = "<双方一致的长随机串>"
+localIP = "127.0.0.1"
+localPort = 3079
+```
+
+```toml
+# frps 主机上的 frpc（visitor），nginx 仍然 proxy_pass 到 127.0.0.1:6040
+[[visitors]]
+name = "dsh-remote-visitor"
+type = "stcp"
+serverName = "dsh-remote"
+secretKey = "<同一个串>"
+bindAddr = "127.0.0.1"
+bindPort = 6040
+```
+
 有域名和 TLS 时，让 frps 做 vhost（或在前置 Nginx/Caddy 终止 TLS）：
 
 ```toml
@@ -735,6 +760,8 @@ location / {
 - 默认只监听回环；`allowRemoteListen` 是显式例外。
 - 它不是鉴权层。DSH 只有 owner 一个主体，进门即拥有本机全部权限（工具、凭据、文件），**隧道侧的口令/设备白名单/短时令牌才是唯一那道门**。
 - 状态路由 `/_dsh_utils_remote/status` 只对回环来源开放，返回判定结果、上游地址与计数，不含 token。
+- 自举只在请求的 `Host` 等于 `publicUrl` 的 authority 时发生：直连隧道端口（`http://<ip>:6040/`）拿到的是宿主的 `401`，不会拿到 `?token=`。
+- 走隧道进来的请求会被代理标上 `x-dsh-forwarded-host`（客户端自带的 `x-dsh-*` 一律剥掉），宿主半侧的 `autoSignIn` 只对与 `publicUrl` 一致的 authority 签发 303。注意 TCP 隧道下这些头仍可被构造，**它只降低误开放的后果，不能替代把端口关掉**。
 - `logAuthCookie` 打开时，宿主日志会出现 `dsh-remote: auth cookie minted for <ip>: dsh-auth-…=…`。这行里就是**一枚可用的 30 天会话凭据**：它不离开本机，但任何能读日志的人（含发给 agent 的日志、备份、工单附件）都能拿它登录。不需要排障时建议关掉。
 
 ### 验证

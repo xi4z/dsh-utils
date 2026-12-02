@@ -156,8 +156,13 @@ export function apply(ctx, config = {}) {
         + `enabled=${initial.enabled}, listen=${initial.listenHost}:${initial.listenPort}`);
     const connection = ctx.connection;
     /** Direct-port sign-in is independent of the proxy switch: it serves the host's own listener. */
-    if (initial.autoSignIn)
-        installSignIn(ctx, connection);
+    if (initial.autoSignIn) {
+        installSignIn(ctx, connection, {
+            autoSignIn: config.autoSignIn,
+            signInMaxPerMinute: config.signInMaxPerMinute,
+            publicUrl: config.publicUrl,
+        });
+    }
     if (!initial.enabled)
         return;
     if (!isLoopbackHost(initial.listenHost) && !initial.allowRemoteListen) {

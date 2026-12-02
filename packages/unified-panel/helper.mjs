@@ -91,6 +91,13 @@ function liveState(file, size) {
 
 const out = []
 const now = Date.now()
+const archivedIds = (() => {
+  try {
+    const home = process.env.HOME || '/root'
+    const state = JSON.parse(readFileSync(home + '/.dsh/storages/workspace.json', 'utf8'))
+    return new Set((state.archivedSessionIds || []).map((id) => String(id)))
+  } catch { return new Set() }
+})()
 const projects = existsSync(root) ? readdirSync(root, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name) : []
 for (const proj of projects) {
   let ids = []
@@ -119,6 +126,7 @@ for (const proj of projects) {
       host: process.env.UNIFIED_HOST || 'local',
       project: proj.replace(/^--/, '').replace(/--$/, '').replace(/--/g, '/'),
       cwd: (header && header.cwd) || '',
+      archived: archivedIds.has(id),
       id, mtime: st.mtimeMs,
       title: title || (header && header.cwd) || '',
       origin: (header && header.origin) || 'user',

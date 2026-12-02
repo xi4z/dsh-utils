@@ -19,6 +19,7 @@ import {
   normalizePublicUrl,
   rewriteLocation,
   rewriteRequestHeaders,
+  sameAuthority,
   shouldBootstrap,
 } from '../lib/proxy.js'
 import {
@@ -40,9 +41,9 @@ function settings(overrides = {}) {
 }
 
 /** Issue one HTTP request against the proxy and collect the answer. */
-function call(port, { method = 'GET', path = '/', headers = {} } = {}) {
+function call(port, { method = 'GET', path = '/', headers = {}, host = 'dsh.example.com' } = {}) {
   return new Promise((resolve, reject) => {
-    const request = httpRequest({ host: '127.0.0.1', port, method, path, headers }, (response) => {
+    const request = httpRequest({ host: '127.0.0.1', port, method, path, headers: { host, ...headers } }, (response) => {
       const chunks = []
       response.on('data', (chunk) => chunks.push(chunk))
       response.on('end', () => resolve({
@@ -195,6 +196,7 @@ test('header rewrite moves Host, Origin and Referer to the loopback authority', 
     cookie: 'dsh-auth-abc=1',
     'x-forwarded-for': '203.0.113.9',
     forwarded: 'for=203.0.113.9',
+    'x-dsh-forwarded-host': 'evil.example',
     'sec-fetch-site': 'same-origin',
     'content-type': 'application/json',
   }, { host: '127.0.0.1', port: 3080, protocol: 'http:' })
@@ -207,6 +209,7 @@ test('header rewrite moves Host, Origin and Referer to the loopback authority', 
   assert.equal(headers.forwarded, undefined)
   assert.equal(headers['sec-fetch-site'], 'same-origin')
   assert.equal(headers['content-type'], 'application/json')
+  assert.equal(headers['x-dsh-forwarded-host'], 'dsh.example.com', 'the proxy vouches for the browser authority itself')
 })
 
 test('upgrade headers keep the handshake and drop the framing noise', () => {
@@ -235,7 +238,7 @@ test('location rewrite only touches the loopback authority', () => {
 })
 
 test('bootstrap decision is bounded and index-only', () => {
-  const base = { method: 'GET', pathname: '/', hasToken: false, upstreamStatus: 401 }
+  const base = { method: 'GET', pathname: '/', hasToken: false, upstreamStatus: 401, host: 'dsh.example.com' }
   assert.equal(shouldBootstrap({ ...base, settings: settings(), recentBootstraps: 0 }), true)
   assert.equal(shouldBootstrap({ ...base, method: 'POST', settings: settings(), recentBootstraps: 0 }), false)
   assert.equal(shouldBootstrap({ ...base, pathname: '/assets/x.js', settings: settings(), recentBootstraps: 0 }), false)
@@ -257,6 +260,37 @@ test('bootstrap decision is bounded and index-only', () => {
     shouldBootstrap({ ...base, settings: settings({ bootstrapMaxPerMinute: 2 }), recentBootstraps: 2 }),
     false,
   )
+})
+
+test('bootstrap only answers the configured public authority', () => {
+  assert.equal(sameAuthority('dsh.example.com', 'https://dsh.example.com'), true)
+  assert.equal(sameAuthority('DSH.Example.COM.', 'https://dsh.example.com/'), true)
+  assert.equal(sameAuthority('dsh.example.com:8443', 'https://dsh.example.com:8443/'), true)
+  assert.equal(sameAuthority('203.0.113.7:6040', 'https://dsh.example.com'), false)
+  assert.equal(sameAuthority('dsh.example.com:6040', 'https://dsh.example.com'), false)
+  assert.equal(sameAuthority(undefined, 'https://dsh.example.com'), false)
+  assert.equal(sameAuthority('', 'https://dsh.example.com'), false)
+  assert.equal(sameAuthority('dsh.example.com', 'not a url'), false)
+
+  const base = { method: 'GET', pathname: '/', hasToken: false, upstreamStatus: 401, recentBootstraps: 0 }
+  assert.equal(
+    shouldBootstrap({ ...base, host: '203.0.113.7:6040', settings: settings() }),
+    false,
+    'a request addressed to the tunnel IP must not receive a launch token',
+  )
+  assert.equal(shouldBootstrap({ ...base, host: undefined, settings: settings() }), false)
+  assert.equal(shouldBootstrap({ ...base, host: 'dsh.example.com', settings: settings() }), true)
+})
+
+test('a direct-IP request is relayed 401 instead of leaking a launch token', async () => {
+  const harness = await startProxy()
+  try {
+    const direct = await call(harness.port, { path: '/', host: '203.0.113.7:6040' })
+    assert.equal(direct.status, 401)
+    assert.equal(direct.headers.location, undefined)
+  } finally {
+    await harness.close()
+  }
 })
 
 test('an unauthorized index redirects once to the Host-minted URL', async () => {
