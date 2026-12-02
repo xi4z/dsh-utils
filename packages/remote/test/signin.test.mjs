@@ -130,6 +130,28 @@ test('an unmarked request (the Host listener itself) still signs in', () => {
   assert.equal(response.state.status, 303)
 })
 
+
+test('reads the marker from a Fetch Request (Headers instance)', () => {
+  const auth = fakeAuth('tok-abc')
+  installSignIn(fakeContext(), { browserAuth: auth }, { publicUrl: 'https://dsh.example.com/' })
+
+  const foreign = captured()
+  auth.authorizeIndex({
+    method: 'GET',
+    url: 'https://dsh.example.com/',
+    headers: new Headers({ 'x-dsh-forwarded-host': '203.0.113.7:6040' }),
+  }, foreign)
+  assert.equal(foreign.state.status, 401, 'a Headers instance must still be read')
+
+  const publicRequest = captured()
+  auth.authorizeIndex({
+    method: 'GET',
+    url: 'https://dsh.example.com/',
+    headers: new Headers({ 'x-dsh-forwarded-host': 'dsh.example.com' }),
+  }, publicRequest)
+  assert.equal(publicRequest.state.status, 303)
+})
+
 test('leaves an authenticated request to the Host', () => {
   const auth = fakeAuth()
   installSignIn(fakeContext(), { browserAuth: auth })

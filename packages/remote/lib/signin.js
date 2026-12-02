@@ -30,10 +30,29 @@
  * @module dsh-utils/remote/signin
  */
 import { sameAuthority } from './proxy.js';
-/** Read one request header, tolerating Node's string[] form. */
+/**
+ * Read one request header.
+ *
+ * The Host hands this hook a Fetch `Request`, whose `headers` is a `Headers`
+ * instance (`.get()`); a plain object or Node's `string[]` form is accepted
+ * too, so tests and future call sites stay simple.
+ * @param headers - `request.headers`, whatever shape the caller supplied.
+ * @param name - lower-case header name.
+ * @returns the header value, or undefined when absent.
+ */
 function headerValue(headers, name) {
     if (headers === null || typeof headers !== 'object')
         return undefined;
+    const get = headers.get;
+    if (typeof get === 'function') {
+        try {
+            const value = get.call(headers, name);
+            return typeof value === 'string' ? value : undefined;
+        }
+        catch {
+            return undefined;
+        }
+    }
     const value = headers[name];
     if (typeof value === 'string')
         return value;

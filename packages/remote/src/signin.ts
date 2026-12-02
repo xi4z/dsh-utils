@@ -73,9 +73,27 @@ export interface SignInConfig {
   readonly publicUrl?: MaybeRef<string>
 }
 
-/** Read one request header, tolerating Node's string[] form. */
+/**
+ * Read one request header.
+ *
+ * The Host hands this hook a Fetch `Request`, whose `headers` is a `Headers`
+ * instance (`.get()`); a plain object or Node's `string[]` form is accepted
+ * too, so tests and future call sites stay simple.
+ * @param headers - `request.headers`, whatever shape the caller supplied.
+ * @param name - lower-case header name.
+ * @returns the header value, or undefined when absent.
+ */
 function headerValue(headers: unknown, name: string): string | undefined {
   if (headers === null || typeof headers !== 'object') return undefined
+  const get = (headers as { get?: unknown }).get
+  if (typeof get === 'function') {
+    try {
+      const value = (get as (key: string) => unknown).call(headers, name)
+      return typeof value === 'string' ? value : undefined
+    } catch {
+      return undefined
+    }
+  }
   const value = (headers as Record<string, unknown>)[name]
   if (typeof value === 'string') return value
   if (Array.isArray(value) && typeof value[0] === 'string') return value[0]

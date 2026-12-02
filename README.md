@@ -110,6 +110,25 @@ pnpm release --dry-run   # 只看会不会发，不动 registry
 
 改了任何组件都要把八个 `package.json` 的版本一起提到同一个值，再打 tag。
 
+### 升级已安装的 profile
+
+发版只保证 registry 上八个包同版本；profile 的依赖清单在仓库之外，`release.mjs` 碰不到它，**只 `add` bundle 常常不够**。
+
+原因：bundle 精确依赖七个组件。如果 profile 里还留着早期的显式组件依赖（`"@xi4z/dsh-utils-remote": "0.18.2"` 这种），pnpm 不会用传递依赖覆盖你写死的版本，于是顶层留旧份、bundle 内部装新份；bundle patch 里的行是裸包名，运行时从 profile 根解析，命中的永远是**旧的那份**。
+
+```sh
+# 1. 先看有没有两份
+dsh plugin --profile web why @xi4z/dsh-utils-remote    # 期望 Found 1 version
+
+# 2. 删掉冗余的显式组件依赖（只留 @xi4z/dsh-utils；unified-panel 不在发布列车里，保持原样）
+dsh plugin --profile web install
+
+# 3. 重启宿主后验证：只剩一个新版本，且装上的是新代码
+node -p "require('/root/.dsh/profiles/web/node_modules/@xi4z/dsh-utils-remote/package.json').version"
+```
+
+新版本若被 profile 的最小发布时长挡住，把 `@xi4z/<pkg>@<version>` 加进 `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude` 再装。
+
 ## 组件一：utils-agents
 
 ### 嵌套技能发现
