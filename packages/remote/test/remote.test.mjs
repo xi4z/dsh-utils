@@ -205,8 +205,9 @@ test('the remote link service publishes the public session URL', async () => {
     },
   }
   apply(ctx, { enabled: false, autoSignIn: false, publicUrl: 'https://dsh.example.com/ui' })
-  const link = provided.dshRemote
-  assert.ok(link, 'the dshRemote service must be provided even while the proxy is off')
+  const link = provided.utilsRemote
+  assert.ok(link, 'the utilsRemote service must be provided even while the proxy is off')
+  assert.equal(provided.dshRemote, undefined, 'the generic dshRemote name belongs to the Host bridge, not this row')
   assert.equal(link.publicUrl, 'https://dsh.example.com/ui/')
   assert.equal(link.sessionUrl('session-abc'), undefined, 'a disabled proxy must not advertise a dead link')
   assert.equal(sessionDeepLink('https://dsh.example.com/ui', 'session-abc'), 'https://dsh.example.com/ui/?session=session-abc')
@@ -221,8 +222,26 @@ test('the remote link service publishes the public session URL', async () => {
     },
   }
   apply(invalidCtx, { enabled: false, autoSignIn: false, publicUrl: 'not a url' })
-  assert.equal(invalidProvided.dshRemote.publicUrl, '')
-  assert.equal(invalidProvided.dshRemote.sessionUrl('session-abc'), undefined)
+  assert.equal(invalidProvided.utilsRemote.publicUrl, '')
+  assert.equal(invalidProvided.utilsRemote.sessionUrl('session-abc'), undefined)
+})
+
+test('an existing utilsRemote service is left untouched instead of throwing', async () => {
+  const { apply } = await import('../lib/index.js')
+  const calls = []
+  const existing = { publicUrl: 'https://other.example/', sessionUrl: () => 'https://other.example/' }
+  const ctx = {
+    logger: { info() {}, warn() {}, error() {} },
+    effect() {},
+    get(name) {
+      return name === 'utilsRemote' ? existing : undefined
+    },
+    provide(name, value) {
+      calls.push([name, value])
+    },
+  }
+  apply(ctx, { enabled: false, autoSignIn: false, publicUrl: 'https://dsh.example.com/ui' })
+  assert.deepEqual(calls, [], 'a taken name must not be registered a second time')
 })
 
 test('profile detection follows the strongest signal', () => {

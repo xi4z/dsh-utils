@@ -1035,8 +1035,15 @@ interface TurnState {
   notified: boolean
 }
 
-/** Service name the `dsh-remote` row provides (it owns the public URL). */
-const REMOTE_LINK_SERVICE = 'dshRemote'
+/**
+ * Service names that may carry the public-link row, in priority order.
+ *
+ * `utilsRemote` is the name dsh-utils 1.1.4 and later use. `dshRemote` is kept
+ * as a fallback for a 1.1.3 remote row installed beside this one, and for any
+ * consumer that still publishes the legacy name; the shape check below rejects
+ * the Host's own bridge, which exposes the same name with another surface.
+ */
+const REMOTE_LINK_SERVICES = ['utilsRemote', 'dshRemote'] as const
 
 /** Structural slice of the reverse-proxy link service; absent when that row is not installed. */
 interface RemoteLinkServiceLike {
@@ -1051,14 +1058,18 @@ interface RemoteLinkServiceLike {
  * means no link line.
  */
 function remoteSessionUrl(ctx: Context, sessionId: string): string | undefined {
-  try {
-    const get = (ctx as unknown as { get?: (name: string) => unknown }).get
-    const service = get?.call(ctx, REMOTE_LINK_SERVICE) as RemoteLinkServiceLike | undefined
-    const url = service?.sessionUrl?.(sessionId)
-    return typeof url === 'string' && url.trim() !== '' ? url.trim() : undefined
-  } catch {
-    return undefined
+  const get = (ctx as unknown as { get?: (name: string) => unknown }).get
+  for (const name of REMOTE_LINK_SERVICES) {
+    try {
+      const service = get?.call(ctx, name) as RemoteLinkServiceLike | undefined
+      if (typeof service?.sessionUrl !== 'function') continue
+      const url = service.sessionUrl(sessionId)
+      if (typeof url === 'string' && url.trim() !== '') return url.trim()
+    } catch {
+      // An unknown service name throws; try the next name.
+    }
   }
+  return undefined
 }
 
 /**

@@ -809,8 +809,15 @@ function errorMessage(error) {
 }
 /** How many sessions keep a turn record before the oldest is dropped. */
 const MAX_TRACKED_SESSIONS = 500;
-/** Service name the `dsh-remote` row provides (it owns the public URL). */
-const REMOTE_LINK_SERVICE = 'dshRemote';
+/**
+ * Service names that may carry the public-link row, in priority order.
+ *
+ * `utilsRemote` is the name dsh-utils 1.1.4 and later use. `dshRemote` is kept
+ * as a fallback for a 1.1.3 remote row installed beside this one, and for any
+ * consumer that still publishes the legacy name; the shape check below rejects
+ * the Host's own bridge, which exposes the same name with another surface.
+ */
+const REMOTE_LINK_SERVICES = ['utilsRemote', 'dshRemote'];
 /**
  * Resolve the public deep link for one Session through the `dsh-remote` service.
  * Read on every notification (not at activation) because the Loader may mount
@@ -818,15 +825,21 @@ const REMOTE_LINK_SERVICE = 'dshRemote';
  * means no link line.
  */
 function remoteSessionUrl(ctx, sessionId) {
-    try {
-        const get = ctx.get;
-        const service = get?.call(ctx, REMOTE_LINK_SERVICE);
-        const url = service?.sessionUrl?.(sessionId);
-        return typeof url === 'string' && url.trim() !== '' ? url.trim() : undefined;
+    const get = ctx.get;
+    for (const name of REMOTE_LINK_SERVICES) {
+        try {
+            const service = get?.call(ctx, name);
+            if (typeof service?.sessionUrl !== 'function')
+                continue;
+            const url = service.sessionUrl(sessionId);
+            if (typeof url === 'string' && url.trim() !== '')
+                return url.trim();
+        }
+        catch {
+            // An unknown service name throws; try the next name.
+        }
     }
-    catch {
-        return undefined;
-    }
+    return undefined;
 }
 /**
  * Activate the component.

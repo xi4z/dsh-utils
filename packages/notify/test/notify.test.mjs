@@ -100,7 +100,7 @@ test('the turn-end push links to the originating session through dsh-remote', as
   const agent = { id: 'session-linked', session: { header: { cwd: '/root/core' } } }
   const asked = []
   const ctx = fakeContext([agent], {
-    dshRemote: {
+    utilsRemote: {
       publicUrl: 'https://dsh.example.com/',
       sessionUrl(id) {
         asked.push(id)
@@ -127,6 +127,41 @@ test('the turn-end push links to the originating session through dsh-remote', as
   assert.equal(mock.requests.length, 1)
   assert.deepEqual(asked, ['session-linked'], 'the full originating session id reaches the link service')
   assert.match(mock.requests[0].body.message[0].data.text, /跳转至会话: https:\/\/dsh\.example\.com\/\?session=session-linked/)
+})
+
+test('the legacy dshRemote name still links when utilsRemote is absent', async (t) => {
+  const mock = await startMock()
+  t.after(() => mock.close())
+  const agent = { id: 'session-legacy', session: { header: { cwd: '/root/core' } } }
+  const asked = []
+  const ctx = fakeContext([agent], {
+    dshRemote: {
+      publicUrl: 'https://legacy.example.com/',
+      sessionUrl(id) {
+        asked.push(id)
+        return `https://legacy.example.com/?session=${id}`
+      },
+    },
+  })
+  apply(ctx, {
+    enabled: true,
+    transport: 'onebot',
+    endpoint: `http://127.0.0.1:${mock.port}`,
+    targetType: 'private',
+    targetId: '10001',
+    notifyOnReasons: ['completed'],
+    dryRun: false,
+    timeoutMs: 3000,
+  })
+
+  ctx.emit('session/event', { id: 'session-legacy' }, { type: 'turn/start', data: { turn: 1 } })
+  ctx.emit('session/event', { id: 'session-legacy' }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  ctx.emit('agent/status', { agent, status: 'idle' })
+  await settle()
+
+  assert.equal(mock.requests.length, 1)
+  assert.deepEqual(asked, ['session-legacy'])
+  assert.match(mock.requests[0].body.message[0].data.text, /https:\/\/legacy\.example\.com\/\?session=session-legacy/)
 })
 
 test('idle edge after a completed turn posts exactly one QQ message', async (t) => {

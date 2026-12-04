@@ -613,7 +613,7 @@ agent/status   →  running → idle 的边沿 = 整个任务结束
 跳转至会话: https://dsh.example.com/?session=session-<完整会话 id>
 ```
 
-链接**不在这里配置**：`dsh-notify` 在每次投递时读取 `dsh-remote` 提供的 `dshRemote` 服务，用该行配置的 `publicUrl` 拼出 `?session=<id>`。未安装该行、反向代理未启用（`enabled: false`），或 `publicUrl` 为空、非法时，这一行整体省略，不生成死链。
+链接**不在这里配置**：`dsh-notify` 在每次投递时读取 `dsh-remote` 提供的 `utilsRemote` 服务（旧版 `dsh-remote` 的 `dshRemote` 作为兼容回退，但该名字属于宿主自带的远端桥，不能由本行占用），用该行配置的 `publicUrl` 拼出 `?session=<id>`。未安装该行、反向代理未启用（`enabled: false`），或 `publicUrl` 为空、非法时，这一行整体省略，不生成死链。
 
 点击后由 `dsh-remote` 在返回的 HTML 里注入一小段选择脚本：打开**完整界面**并选中通知发起的那个会话（`?embed=1&session=<id>` 仍然是之前的嵌入视图，两者的区别见「组件五」）。
 

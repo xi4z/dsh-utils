@@ -171,8 +171,14 @@ interface ConnectionLike {
  *
  * It is a plain string (not a symbol) so an independently published package
  * such as `@xi4z/dsh-utils-notify` can read it without depending on this one.
+ *
+ * Cordis services share one name space across every loaded package, so the name
+ * must be specific to this package: picking a generic name such as
+ * `'dshRemote'` collides with any other row that provides it (the Host's own
+ * remote bridge does), and registering a service twice throws — during a live
+ * bundle activation that failed the install and rolled the update back.
  */
-export const LINK_SERVICE = 'dshRemote'
+export const LINK_SERVICE = 'utilsRemote'
 
 /** The public-link surface other components (notably `dsh-notify`) read. */
 export interface RemoteLinkService {
@@ -262,6 +268,37 @@ function currentStrategy(options: Options, decision: ProfileDecision): { strateg
 }
 
 /**
+ * Publish the link service under this package's own name.
+ *
+ * Cordis keeps one service name space for the whole Host, and registering a
+ * name twice throws. An unrelated row already provides `dshRemote`, so this row
+ * must not use that name; and because a live bundle activation that throws
+ * fails the install, the provide itself is guarded as well: a missing link
+ * service only costs a link line, never the whole plugin.
+ * @param ctx - host Cordis context.
+ * @param config - row config; the service re-reads volatile fields per call.
+ * @param logger - row logger for a refused registration.
+ */
+function provideLinkService(ctx: Context, config: RemoteConfig, logger: Context['logger']): void {
+  const provide = (ctx as unknown as { provide?: (name: string, value: unknown) => unknown }).provide
+  if (typeof provide !== 'function') return
+  const get = (ctx as unknown as { get?: (name: string) => unknown }).get
+  try {
+    if (get?.call(ctx, LINK_SERVICE) !== undefined) {
+      logger.warn(`dsh-remote: ${LINK_SERVICE} is already provided; keeping the existing service`)
+      return
+    }
+  } catch {
+    // An unknown service name throws while probing; providing it is still right.
+  }
+  try {
+    provide.call(ctx, LINK_SERVICE, createLinkService(config))
+  } catch (error) {
+    logger.error(`dsh-remote: cannot provide the ${LINK_SERVICE} link service: ${String(error)}`)
+  }
+}
+
+/**
  * Activate the proxy.
  * @param ctx - host Cordis context.
  * @param config - row config; volatile fields arrive as live references.
@@ -285,8 +322,7 @@ export function apply(ctx: Context, config: RemoteConfig = {}): void {
   // Other dsh-utils rows (notify) read the public root from this service. It is
   // provided even when the proxy itself is off, so the address configured here
   // stays the single source of truth.
-  const provide = (ctx as unknown as { provide?: (name: string, value: unknown) => unknown }).provide
-  provide?.call(ctx, LINK_SERVICE, createLinkService(config))
+  provideLinkService(ctx, config, logger)
 
   const connection = (ctx as unknown as { connection?: ConnectionLike }).connection
 

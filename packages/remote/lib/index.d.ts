@@ -89,8 +89,14 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
  *
  * It is a plain string (not a symbol) so an independently published package
  * such as `@xi4z/dsh-utils-notify` can read it without depending on this one.
+ *
+ * Cordis services share one name space across every loaded package, so the name
+ * must be specific to this package: picking a generic name such as
+ * `'dshRemote'` collides with any other row that provides it (the Host's own
+ * remote bridge does), and registering a service twice throws — during a live
+ * bundle activation that failed the install and rolled the update back.
  */
-export declare const LINK_SERVICE = "dshRemote";
+export declare const LINK_SERVICE = "utilsRemote";
 /** The public-link surface other components (notably `dsh-notify`) read. */
 export interface RemoteLinkService {
     /** Normalized public root, or '' when `publicUrl` is unset/invalid. */
