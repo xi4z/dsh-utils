@@ -165,6 +165,53 @@ interface ConnectionLike {
   readonly browserAuth?: BrowserAuthLike
 }
 
+/**
+ * Service name this row provides for other dsh-utils components.
+ *
+ * It is a plain string (not a symbol) so an independently published package
+ * such as `@xi4z/dsh-utils-notify` can read it without depending on this one.
+ */
+export const LINK_SERVICE = 'dshRemote'
+
+/** The public-link surface other components (notably `dsh-notify`) read. */
+export interface RemoteLinkService {
+  /** Normalized public root, or '' when `publicUrl` is unset/invalid. */
+  readonly publicUrl: string
+  /** Public full-UI deep link to one Session, or undefined without a public root. */
+  sessionUrl(sessionId: string): string | undefined
+}
+
+/**
+ * Build a public full-UI deep link from a public root.
+ * @param publicUrl - configured public root (normalized here).
+ * @param sessionId - full Session id.
+ * @returns the link, or undefined when either input is unusable.
+ */
+export function sessionDeepLink(publicUrl: string, sessionId: string): string | undefined {
+  const root = normalizePublicUrl(String(publicUrl ?? ''))?.href ?? ''
+  const id = String(sessionId ?? '').trim()
+  if (root === '' || id === '') return undefined
+  const url = new URL(root)
+  url.searchParams.set('session', id)
+  return url.toString()
+}
+
+/** Build the live link service; it re-reads the volatile `publicUrl` on each call. */
+function createLinkService(config: RemoteConfig): RemoteLinkService {
+  const rootOf = (): string => normalizePublicUrl(String(unwrap(config.publicUrl) ?? ''))?.href ?? ''
+  return {
+    get publicUrl() {
+      return rootOf()
+    },
+    sessionUrl(sessionId: string) {
+      // A link is only useful while the proxy that injects the selector is on;
+      // `publicUrl` alone stays readable so the settings page can show it.
+      if (!normalize(config).enabled) return undefined
+      return sessionDeepLink(rootOf(), sessionId)
+    },
+  }
+}
+
 /** Snapshot one Config field, resolving a volatile reference. */
 function unwrap<T>(value: MaybeRef<T> | undefined): T | undefined {
   if (value !== null && typeof value === 'object' && typeof (value as VolatileRef<T>).get === 'function') {
@@ -233,6 +280,12 @@ export function apply(ctx: Context, config: RemoteConfig = {}): void {
     `dsh-remote: profile=${profile.profile} (${profile.reason}), strategy=${resolved.strategy} (${resolved.reason}), `
     + `enabled=${initial.enabled}, listen=${initial.listenHost}:${initial.listenPort}`,
   )
+
+  // Other dsh-utils rows (notify) read the public root from this service. It is
+  // provided even when the proxy itself is off, so the address configured here
+  // stays the single source of truth.
+  const provide = (ctx as unknown as { provide?: (name: string, value: unknown) => unknown }).provide
+  provide?.call(ctx, LINK_SERVICE, createLinkService(config))
 
   const connection = (ctx as unknown as { connection?: ConnectionLike }).connection
 

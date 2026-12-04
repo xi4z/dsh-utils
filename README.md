@@ -7,7 +7,7 @@ DeepSeek Harness 的工具 bundle。根包 `@xi4z/dsh-utils` 只做拼装：`cor
 | utils-agents | `utils-agents` | `@xi4z/dsh-utils-utils-agents` | 技能与预设的宿主：嵌套 `SKILL.md` 发现、模型可见性开关，以及按预设管理 skills、技能仓库与 AGENTS.md |
 | 无人值守审批门控 | `dsh-approval-policy` | `@xi4z/dsh-utils-approval-policy` | 给审批请求设应答窗口，超时 fail-closed；对外发布窗口读数 |
 | QQ 审批卡片 | `dsh-approval-qq` | `@xi4z/dsh-utils-approval-qq` | 把待审批请求推成 QQ 卡片（markdown + 允许／拒绝按钮），按钮点击回填审批结论 |
-| 会话通知 | `dsh-notify` | `@xi4z/dsh-utils-notify` | 会话结束 / 等授权 / 等回答时经 Gotify 网关推送，带设备名 |
+| 会话通知 | `dsh-notify` | `@xi4z/dsh-utils-notify` | 会话结束 / 等授权 / 等回答时经 Gotify 网关推送，正文固定并带设备名与「跳转至会话」公网链接 |
 | 反向代理入口 | `dsh-remote` | `@xi4z/dsh-utils-remote` | 本机回环反代：Host/Origin 改写后转发给 DSH Web，供自备隧道发布界面；desktop profile 保持原版桌面 UI 并由宿主自举首次鉴权 |
 | 上游流失败重试 | `dsh-retry` | `@xi4z/dsh-utils-retry` | 模型流以配置的上游错误（默认 `upstream SSE stream`）结束时，在同一个 agent step 内按有界指数退避自动重试 |
 | 浏览器界面 | `utils-ui` | `@xi4z/dsh-utils-ui` | 各宿主行的配置页 + 右侧栏 utils-agents 面板；宿主侧只有空 `apply()` |
@@ -506,9 +506,6 @@ agent/status   →  running → idle 的边沿 = 整个任务结束
 | `notifyOnQuestion` | — | `true` | 等用户回答时通知 |
 | `questionDelayMs` | — | `2500` | 提问通知去抖窗口 |
 | `approvalDelayMs` | — | `3000` | 审批通知去抖窗口 |
-| `template` | — | 见下 | 会话结束通知格式 |
-| `questionTemplate` | — | 见下 | 提问通知格式 |
-| `approvalTemplate` | — | 见下 | 审批请求通知格式 |
 | `includeSubagents` | — | `false` | 子会话（subagent）也通知？ |
 | `summaryChars` | — | `120` | `{reply}` 纯文本化后截断长度 |
 | `timeoutMs` | — | `8000` | 单次 HTTP 超时，失败自动重试 1 次 |
@@ -577,22 +574,50 @@ agent/status   →  running → idle 的边沿 = 整个任务结束
 
    配 `targets` 后不读 `gotifyUrl` / `gotifyToken`；`gotifyPriority` 仍作为未单独指定优先级的回退值。每目标可单设 `priority`。一条事件并发发所有命中目标，一个失败不影响其他。
 
-### 自定义消息格式
+### 固定消息格式
 
-正文由模板决定。只改 `template` / `questionTemplate` / `approvalTemplate`：
+通知正文**不再是配置项**：`dsh-notify` 只用内置固定模板渲染，设置页也不再提供任何模板输入框。三类通知的正文固定为：
 
-```yaml
-template: |
-  [DSH] 会话{status}
-  设备: {device}
-  会话: {sessionId}
-  目录: {cwd}
-  结果: {status}
-  错误: {error}
-  回复: {reply}
+```
+[DSH] 会话{status}
+设备: {device}
+会话: {sessionId}
+目录: {cwd}
+结果: {status}
+错误: {error}
+回复: {reply}
 ```
 
-会话结束（`template`）可用：
+```
+[DSH] 需要你回答
+设备: {device}
+会话: {sessionId}
+目录: {cwd}
+问题: {question}
+补充: {detail}
+选项: {options}
+```
+
+```
+[DSH] 需要授权
+设备: {device}
+会话: {sessionId}
+目录: {cwd}
+操作: {tool}
+原因: {reason}
+```
+
+每条通知末尾统一追加一行：
+
+```
+跳转至会话: https://dsh.example.com/?session=session-<完整会话 id>
+```
+
+链接**不在这里配置**：`dsh-notify` 在每次投递时读取 `dsh-remote` 提供的 `dshRemote` 服务，用该行配置的 `publicUrl` 拼出 `?session=<id>`。未安装该行、反向代理未启用（`enabled: false`），或 `publicUrl` 为空、非法时，这一行整体省略，不生成死链。
+
+点击后由 `dsh-remote` 在返回的 HTML 里注入一小段选择脚本：打开**完整界面**并选中通知发起的那个会话（`?embed=1&session=<id>` 仍然是之前的嵌入视图，两者的区别见「组件五」）。
+
+固定模板内部仍按下列占位符渲染，但这些字段不再对外暴露：
 
 | 占位符 | 值 |
 |---|---|
@@ -606,14 +631,14 @@ template: |
 | `{error}` | 失败信息（仅 `error` 有值），去 Markdown，截 120 字 |
 | `{date}` / `{time}` | 本机日期 / 时间 |
 
-提问通知额外可用 `{question}` / `{detail}` / `{options}`。审批通知额外可用 `{tool}` / `{reason}`。三类模板都支持 `{device}`、`{host}`、`{sessionId}`、`{cwd}`、`{date}`、`{time}`。
+提问通知额外使用 `{question}` / `{detail}` / `{options}`。审批通知额外使用 `{tool}` / `{reason}`。
 
 `{reply}` / `{error}` / 审批 `{reason}` 先转**纯文本**：代码块整段丢；行内代码留文字；标题/列表符号/表格竖线/加粗斜体/链接语法全去；连续空白压一个空格。`session_id` 这类下划线标识符不受影响。
 
 两条替换规则：
 
-- **值为空的行整行删**。上例 `completed` 时「错误: {error}」自动消失。不用两套模板。
-- **不认识的占位符原样保留**，方便发现拼写错误。`{sesionId}` 会原样出现。
+- **值为空的行整行删**。`completed` 时「错误: {error}」自动消失。
+- **不认识的占位符原样保留**，方便发现拼写错误。
 
 效果：
 
@@ -624,6 +649,7 @@ template: |
 目录: /root/core
 结果: 完成
 回复: 部署完成，3 个服务均已健康
+跳转至会话: https://dsh.example.com/?session=session-878e75f4-...
 ```
 
 ### 出口（Gotify 网关）
@@ -704,9 +730,12 @@ DSH Web 有三道门，任意一道都会把远端挡在外面：
 同一份宿主页面可以通过查询参数切成“无侧栏”的嵌入视图，供其他面板用 iframe 挂载：
 
 - `?embed=1`：注入一段样式与脚本，把布局压成单列，隐藏侧栏、工作区头，以及新建 / 搜索 / 添加工作区 / 账户等入口；
-- `?embed=1&session=<id>`：额外按会话 id 选中该行，确认 `aria-selected="true"` 后才隐藏侧栏；等不到或点不中时保留完整界面，不留下“侧栏没了但会话没打开”的半残态。
+- `?embed=1&session=<id>`：额外按会话 id 选中该行，确认 `aria-selected="true"` 后才隐藏侧栏；等不到或点不中时保留完整界面，不留下“侧栏没了但会话没打开”的半残态；
+- `?session=<id>`：只注入选中脚本，**保留完整界面**。通知里的「跳转至会话」链接就用这个形式，点开后侧栏仍在，并切到通知发起的会话。
 
-注入只发生在带 `?embed=1` 的请求上，桌面自己的窗口直连宿主端口，不受影响；token 与 303 链路没有改动。三个已知限制：无 cookie 首次经 303 进来时可能落到完整界面（先访问一次 `/` 拿到 cookie 再嵌）；选中依赖客户端 DOM（工作区树 `data-row-key="workspace:…"`、会话行 `data-row-key="session:session-<id>"`，要点行内的 `.title`），客户端改版可能失效；公网域名前置 SSO（如 Casdoor）时 iframe 无法登录，嵌入应走回环或内网地址。
+已有 DSH 登录态（有 `dsh-auth-*` cookie）时链接一次到位。浏览器还没有 cookie、需要走启动令牌登录时，宿主的 303 会回到 `/` 并丢掉 `session` 参数：登录完成后再点一次通知链接即可；这只影响首次未登录的一步。
+
+注入只发生在带 `?embed=1` 或非空 `?session=` 的 HTML 请求上，桌面自己的窗口直连宿主端口，不受影响；token 与 303 链路没有改动。三个已知限制：无 cookie 首次经 303 进来时可能落到完整界面（先访问一次 `/` 拿到 cookie 再嵌）；选中依赖客户端 DOM（工作区树 `data-row-key="workspace:…"`、会话行 `data-row-key="session:session-<id>"`，要点行内的 `.title`），客户端改版可能失效；公网域名前置 SSO（如 Casdoor）时 iframe 无法登录，嵌入应走回环或内网地址。
 
 ### 用 frp 接入（沿用现有 frps）
 

@@ -90,6 +90,44 @@ export const Config = z.object({
         .description('Direct-port sign-in redirect budget per minute; stops a browser that refuses the cookie.')
         .volatile(),
 });
+/**
+ * Service name this row provides for other dsh-utils components.
+ *
+ * It is a plain string (not a symbol) so an independently published package
+ * such as `@xi4z/dsh-utils-notify` can read it without depending on this one.
+ */
+export const LINK_SERVICE = 'dshRemote';
+/**
+ * Build a public full-UI deep link from a public root.
+ * @param publicUrl - configured public root (normalized here).
+ * @param sessionId - full Session id.
+ * @returns the link, or undefined when either input is unusable.
+ */
+export function sessionDeepLink(publicUrl, sessionId) {
+    const root = normalizePublicUrl(String(publicUrl ?? ''))?.href ?? '';
+    const id = String(sessionId ?? '').trim();
+    if (root === '' || id === '')
+        return undefined;
+    const url = new URL(root);
+    url.searchParams.set('session', id);
+    return url.toString();
+}
+/** Build the live link service; it re-reads the volatile `publicUrl` on each call. */
+function createLinkService(config) {
+    const rootOf = () => normalizePublicUrl(String(unwrap(config.publicUrl) ?? ''))?.href ?? '';
+    return {
+        get publicUrl() {
+            return rootOf();
+        },
+        sessionUrl(sessionId) {
+            // A link is only useful while the proxy that injects the selector is on;
+            // `publicUrl` alone stays readable so the settings page can show it.
+            if (!normalize(config).enabled)
+                return undefined;
+            return sessionDeepLink(rootOf(), sessionId);
+        },
+    };
+}
 /** Snapshot one Config field, resolving a volatile reference. */
 function unwrap(value) {
     if (value !== null && typeof value === 'object' && typeof value.get === 'function') {
@@ -154,6 +192,11 @@ export function apply(ctx, config = {}) {
     const logger = ctx.logger;
     logger.info(`dsh-remote: profile=${profile.profile} (${profile.reason}), strategy=${resolved.strategy} (${resolved.reason}), `
         + `enabled=${initial.enabled}, listen=${initial.listenHost}:${initial.listenPort}`);
+    // Other dsh-utils rows (notify) read the public root from this service. It is
+    // provided even when the proxy itself is off, so the address configured here
+    // stays the single source of truth.
+    const provide = ctx.provide;
+    provide?.call(ctx, LINK_SERVICE, createLinkService(config));
     const connection = ctx.connection;
     /** Direct-port sign-in is independent of the proxy switch: it serves the host's own listener. */
     if (initial.autoSignIn) {

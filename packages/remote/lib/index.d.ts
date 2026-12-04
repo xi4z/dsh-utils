@@ -85,6 +85,27 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     signInMaxPerMinute: z<number, number, "volatile-defined">;
 }>>, "plain">;
 /**
+ * Service name this row provides for other dsh-utils components.
+ *
+ * It is a plain string (not a symbol) so an independently published package
+ * such as `@xi4z/dsh-utils-notify` can read it without depending on this one.
+ */
+export declare const LINK_SERVICE = "dshRemote";
+/** The public-link surface other components (notably `dsh-notify`) read. */
+export interface RemoteLinkService {
+    /** Normalized public root, or '' when `publicUrl` is unset/invalid. */
+    readonly publicUrl: string;
+    /** Public full-UI deep link to one Session, or undefined without a public root. */
+    sessionUrl(sessionId: string): string | undefined;
+}
+/**
+ * Build a public full-UI deep link from a public root.
+ * @param publicUrl - configured public root (normalized here).
+ * @param sessionId - full Session id.
+ * @returns the link, or undefined when either input is unusable.
+ */
+export declare function sessionDeepLink(publicUrl: string, sessionId: string): string | undefined;
+/**
  * Activate the proxy.
  * @param ctx - host Cordis context.
  * @param config - row config; volatile fields arrive as live references.

@@ -231,9 +231,6 @@ const NOTIFY_VALUE = {
   summaryChars: 120,
   timeoutMs: 8000,
   traceFile: '',
-  template: '',
-  questionTemplate: '',
-  approvalTemplate: '',
 }
 
 function fakeCtx({ served = ['dsh-approval-policy', 'dsh-notify', 'dsh-remote', 'dsh-retry', 'utils-agents'], agentsValue, approvalValue, notifyValue, remoteValue, retryOptions, agentsOptions, approvalOptions, notifyOptions, remoteOptions, skillOptions, panelOptions, workbenchOptions, remote } = {}) {
@@ -659,21 +656,17 @@ test('notify page: malformed JSON blocks the save with a message', async () => {
   assert.equal(textOf(tree).includes('不是合法 JSON'), true)
 })
 
-test('notify page: templates keep their newlines and an unchanged save writes nothing', async () => {
+test('notify page: message content is fixed, so no template field is rendered', async () => {
   const { registrations, notifyForm } = await mountClient()
   const page = registrations.find(({ options }) => options.key === '@xi4z/dsh-utils#dsh-notify').component
 
-  let tree = render(createElement(page, {}))
+  const tree = render(createElement(page, {}))
+  const text = textOf(tree)
+  for (const label of ['会话结束模板', '提问模板', '授权模板']) {
+    assert.equal(text.includes(label), false, `${label} must not be configurable`)
+  }
   await clickSave(tree)
   assert.equal(notifyForm.calls.length, 0, 'a no-op save never touches the Host')
-
-  fieldControl(tree, '会话结束模板').props.onChange({ target: { value: '[DSH] {status}\n回复: {reply}' } })
-  tree = render(createElement(page, {}))
-  await clickSave(tree)
-
-  assert.deepEqual(notifyForm.calls[0].ops, [
-    { op: 'set', path: ['template'], value: '[DSH] {status}\n回复: {reply}' },
-  ])
 })
 
 test('notify page: the dry-run switch and the text fields save as typed', async () => {

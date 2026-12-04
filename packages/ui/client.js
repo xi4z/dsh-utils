@@ -65,7 +65,7 @@ window.__ModuleLoader__.load({
     ]
 
     const NOTIFY_FIELDS = [
-      { key: 'enabled', label: '启用', kind: 'boolean', hint: '总开关；关掉后本设备不发任何通知。' },
+      { key: 'enabled', label: '启用', kind: 'boolean', hint: '总开关；关掉后本设备不发任何通知。正文固定，末尾自动附带「跳转至会话」链接（取反向代理入口的公网地址）。' },
       { key: 'dryRun', label: '只记日志', kind: 'boolean', hint: '开启时只写日志不发消息，确认配置无误后再关闭。' },
       {
         key: 'transport', label: '出口', kind: 'select',
@@ -92,9 +92,6 @@ window.__ModuleLoader__.load({
       { key: 'summaryChars', label: '回复摘要长度', kind: 'number', min: 1, hint: '{reply} 纯文本化后的截断长度。' },
       { key: 'timeoutMs', label: '请求超时（毫秒）', kind: 'number', min: 100, hint: '单次 HTTP 超时；失败自动重试一次。' },
       { key: 'traceFile', label: '诊断轨迹文件', kind: 'text', hint: '可选 JSONL 路径，排障用；留空不记录。' },
-      { key: 'template', label: '会话结束模板', kind: 'textarea', hint: '占位符：{status} {kind} {sessionId} {cwd} {reply} {error} {device} {host} {date} {time}；空行删整行，留空用内置默认。' },
-      { key: 'questionTemplate', label: '提问模板', kind: 'textarea', hint: '额外可用 {question} {detail} {options}。' },
-      { key: 'approvalTemplate', label: '授权模板', kind: 'textarea', hint: '额外可用 {tool} {reason}。' },
     ]
 
     const REMOTE_FIELDS = [

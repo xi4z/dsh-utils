@@ -28,12 +28,15 @@
  * volatile: the component re-reads the values on each event, so a save in the
  * settings page takes effect without a restart.
  *
- * Ported from `@local/dsh-plugin-qq-notify` 0.2.0 — same message
- * templates, same `DSH_QQ_NOTIFY_*` overrides for non-secret fields, same
- * delivery semantics — with the settings schema, live config reads, and the
- * `dsh-utils` bundle wiring added. `gotifyToken` is the one deliberate
- * exception: an explicit write-only secret (`role('secret')`), never expanded
- * from the environment.
+ * Ported from `@local/dsh-plugin-qq-notify` 0.2.0 — same
+ * `DSH_QQ_NOTIFY_*` overrides for non-secret fields and the same delivery
+ * semantics — with the settings schema, live config reads, and the
+ * `dsh-utils` bundle wiring added. The message body is deliberately **not**
+ * configurable: every notification uses the fixed templates below. Every
+ * message ends with a `跳转至会话` link when the `dsh-remote` row exposes a
+ * usable `publicUrl` (the reverse-proxy entry publishes the UI). `gotifyToken`
+ * is the one deliberate exception: an explicit write-only secret
+ * (`role('secret')`), never expanded from the environment.
  *
  * @module dsh-utils/notify
  */
@@ -82,9 +85,6 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     timeoutMs: z<number, number, "volatile-defined">;
     dryRun: z<boolean, boolean, "volatile-defined">;
     traceFile: z<string, string, "volatile-defined">;
-    template: z<string, string, "volatile-defined">;
-    questionTemplate: z<string, string, "volatile-defined">;
-    approvalTemplate: z<string, string, "volatile-defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
     enabled: z<boolean, boolean, "volatile-defined">;
     transport: z<"gotify" | "onebot", "gotify" | "onebot", "volatile-defined">;
@@ -110,9 +110,6 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     timeoutMs: z<number, number, "volatile-defined">;
     dryRun: z<boolean, boolean, "volatile-defined">;
     traceFile: z<string, string, "volatile-defined">;
-    template: z<string, string, "volatile-defined">;
-    questionTemplate: z<string, string, "volatile-defined">;
-    approvalTemplate: z<string, string, "volatile-defined">;
 }>>, "plain">;
 /** Volatile Config fields arrive as live references; `.get()` snapshots. */
 interface VolatileRef<T> {
@@ -146,9 +143,6 @@ export interface NotifyConfig {
     readonly timeoutMs?: MaybeRef<number>;
     readonly dryRun?: MaybeRef<boolean>;
     readonly traceFile?: MaybeRef<string>;
-    readonly template?: MaybeRef<string>;
-    readonly questionTemplate?: MaybeRef<string>;
-    readonly approvalTemplate?: MaybeRef<string>;
 }
 /** Normalized options with every default applied. */
 interface Options {
@@ -176,9 +170,6 @@ interface Options {
     timeoutMs: number;
     dryRun: boolean;
     traceFile: string;
-    template: string;
-    questionTemplate: string;
-    approvalTemplate: string;
 }
 /**
  * Expand `${NAME}` and `${NAME:-fallback}` references against the process
@@ -262,6 +253,14 @@ export declare const DEFAULT_TEMPLATE: string;
 export declare const DEFAULT_QUESTION_TEMPLATE: string;
 /** Default approval template. */
 export declare const DEFAULT_APPROVAL_TEMPLATE: string;
+/** Fixed label of the deep-link line appended to every notification. */
+export declare const SESSION_LINK_LABEL = "\u8DF3\u8F6C\u81F3\u4F1A\u8BDD";
+/**
+ * Append the fixed `跳转至会话` line when the reverse-proxy component resolved
+ * a public session URL. Without a usable public URL the line is omitted rather
+ * than emitting a dead link.
+ */
+export declare function withSessionLink(body: string, sessionUrl?: string): string;
 /** Inputs for a turn-end message. */
 export interface TurnMessageInput {
     readonly sessionId: unknown;
@@ -270,11 +269,12 @@ export interface TurnMessageInput {
     readonly error?: string;
     readonly reply?: string;
     readonly summaryChars?: number;
-    readonly template?: string;
+    /** Public deep link to this Session; omitted when dsh-remote has no publicUrl. */
+    readonly sessionUrl?: string;
     readonly device?: string;
     readonly host?: string;
 }
-/** Compact body of a turn-completion message. */
+/** Compact body of a turn-completion message (fixed template). */
 export declare function renderMessage(input: TurnMessageInput): string;
 /** Inputs for a question-request message. */
 export interface QuestionMessageInput {
@@ -283,11 +283,12 @@ export interface QuestionMessageInput {
     readonly question?: string;
     readonly detail?: string;
     readonly options?: string;
-    readonly template?: string;
+    /** Public deep link to this Session; omitted when dsh-remote has no publicUrl. */
+    readonly sessionUrl?: string;
     readonly device?: string;
     readonly host?: string;
 }
-/** Compact body of a question-request message (the agent is blocked on you). */
+/** Compact body of a question-request message (fixed template). */
 export declare function renderQuestionMessage(input: QuestionMessageInput): string;
 /** Inputs for an approval-request message. */
 export interface ApprovalMessageInput {
@@ -295,11 +296,12 @@ export interface ApprovalMessageInput {
     readonly cwd?: string;
     readonly toolName?: string;
     readonly reason?: string;
-    readonly template?: string;
+    /** Public deep link to this Session; omitted when dsh-remote has no publicUrl. */
+    readonly sessionUrl?: string;
     readonly device?: string;
     readonly host?: string;
 }
-/** Compact body of an approval-request message. */
+/** Compact body of an approval-request message (fixed template). */
 export declare function renderApprovalMessage(input: ApprovalMessageInput): string;
 /** The OneBot endpoint slice `callAction` needs. */
 export interface OneBotEndpoint {

@@ -33,10 +33,13 @@ async function startMock() {
 }
 
 /** Fake Cordis context that records listeners so a test can emit events. */
-function fakeContext(roots) {
+function fakeContext(roots, services = {}) {
   const listeners = new Map()
   const logs = []
   return {
+    get(name) {
+      return services[name]
+    },
     logs,
     on(event, optionsOrHandler, maybeHandler) {
       const handler = typeof optionsOrHandler === 'function' ? optionsOrHandler : maybeHandler
@@ -75,6 +78,54 @@ test('renders a compact Chinese notification body', () => {
   assert.match(body, /目录: \/root\/core/)
   assert.match(body, /结果: 完成/)
   assert.match(body, /回复: 已完成 迁移/)
+})
+
+test('every notification type ends with the fixed 跳转至会话 link', async () => {
+  const { renderQuestionMessage, SESSION_LINK_LABEL } = await import('../lib/index.js')
+  const sessionUrl = 'https://dsh.example.com/?session=session-abc123'
+  const turn = renderMessage({ sessionId: 'session-abc123', reason: 'completed', sessionUrl })
+  const question = renderQuestionMessage({ sessionId: 'session-abc123', question: '选哪个？', sessionUrl })
+  const approval = renderApprovalMessage({ sessionId: 'session-abc123', toolName: 'Bash', sessionUrl })
+  for (const body of [turn, question, approval]) {
+    assert.ok(body.endsWith(`\n${SESSION_LINK_LABEL}: ${sessionUrl}`), body)
+  }
+  // No public URL -> no dead link line.
+  assert.ok(!renderMessage({ sessionId: 'session-abc123', reason: 'completed' }).includes(SESSION_LINK_LABEL))
+})
+
+test('the turn-end push links to the originating session through dsh-remote', async (t) => {
+  const mock = await startMock()
+  t.after(() => mock.close())
+  const agent = { id: 'session-linked', session: { header: { cwd: '/root/core' } } }
+  const asked = []
+  const ctx = fakeContext([agent], {
+    dshRemote: {
+      publicUrl: 'https://dsh.example.com/',
+      sessionUrl(id) {
+        asked.push(id)
+        return `https://dsh.example.com/?session=${id}`
+      },
+    },
+  })
+  apply(ctx, {
+    enabled: true,
+    transport: 'onebot',
+    endpoint: `http://127.0.0.1:${mock.port}`,
+    targetType: 'private',
+    targetId: '10001',
+    notifyOnReasons: ['completed'],
+    dryRun: false,
+    timeoutMs: 3000,
+  })
+
+  ctx.emit('session/event', { id: 'session-linked' }, { type: 'turn/start', data: { turn: 1 } })
+  ctx.emit('session/event', { id: 'session-linked' }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  ctx.emit('agent/status', { agent, status: 'idle' })
+  await settle()
+
+  assert.equal(mock.requests.length, 1)
+  assert.deepEqual(asked, ['session-linked'], 'the full originating session id reaches the link service')
+  assert.match(mock.requests[0].body.message[0].data.text, /跳转至会话: https:\/\/dsh\.example\.com\/\?session=session-linked/)
 })
 
 test('idle edge after a completed turn posts exactly one QQ message', async (t) => {
@@ -244,44 +295,29 @@ test('error and aborted notify under the default reasons', async (t) => {
   assert.match(text, /错误: 429 rate limited/)
 })
 
-test('a custom template only needs placeholders filled in', async () => {
+test('the fixed templates keep their placeholder rules', async () => {
   const { fill, DEFAULT_TEMPLATE } = await import('../lib/index.js')
-  // Every default line survives when values exist.
+  // The fixed template still carries every documented line.
   assert.ok(DEFAULT_TEMPLATE.includes('{reply}'))
 
-  const body = renderMessage({
-    sessionId: '0123456789abcdef',
-    cwd: '/root/core',
-    reason: 'completed',
-    reply: 'done',
-    summaryChars: 50,
-    template: '✅ {status} | {sessionId}\n{reply}',
-  })
-  assert.equal(body, '✅ 完成 | 01234567\ndone')
-
   // Empty values drop the whole label line instead of leaving a dangling colon.
-  const sparse = renderMessage({
-    sessionId: '0123456789abcdef',
-    cwd: undefined,
-    reason: 'completed',
-    reply: '',
-    summaryChars: 50,
-    template: '会话: {sessionId}\n目录: {cwd}\n回复: {reply}',
-  })
-  assert.equal(sparse, '会话: 01234567')
+  assert.equal(
+    fill('会话: {sessionId}\n目录: {cwd}\n回复: {reply}', { sessionId: '01234567', cwd: '', reply: '' }),
+    '会话: 01234567',
+  )
 
   // Unknown placeholders stay visible so a typo is obvious.
   assert.equal(fill('{sessionId}/{nope}', { sessionId: 'x' }), 'x/{nope}')
 
-  // Approval template placeholders.
+  // The fixed approval body has no configurable template input.
   const approval = renderApprovalMessage({
     sessionId: '0123456789abcdef',
     cwd: '/root/core',
     toolName: 'Bash',
     reason: '执行 ls',
-    template: '{tool}@{cwd}',
   })
-  assert.equal(approval, 'Bash@/root/core')
+  assert.match(approval, /操作: Bash/)
+  assert.match(approval, /原因: 执行 ls/)
 })
 
 test('a plugin activated mid-turn still captures the reply and the turn reason', async (t) => {
@@ -588,9 +624,9 @@ test('a human approval ask notifies; an auto-decided one stays silent', async (t
 
 // ---- 设备标识 / 多目标 / 外网网关 ----
 
-test('device and host placeholders render into the message', async () => {
+test('the fixed message shows the device label', async () => {
   const { renderMessage, DEFAULT_TEMPLATE } = await import('../lib/index.js')
-  assert.ok(DEFAULT_TEMPLATE.includes('设备: {device}'), 'default template should show the device')
+  assert.ok(DEFAULT_TEMPLATE.includes('设备: {device}'), 'fixed template should show the device')
   const body = renderMessage({
     sessionId: 'session-0123456789abcdef',
     cwd: '/root/core',
@@ -599,9 +635,8 @@ test('device and host placeholders render into the message', async () => {
     summaryChars: 50,
     device: '办公本',
     host: 'host-a',
-    template: '设备: {device}\n主机: {host}',
   })
-  assert.equal(body, '设备: 办公本\n主机: host-a')
+  assert.match(body, /设备: 办公本/)
 })
 
 test('one event fans out to every matching target with its own token and priority', async (t) => {

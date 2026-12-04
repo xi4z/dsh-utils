@@ -29,7 +29,7 @@ import { createServer, request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import type { IncomingHttpHeaders, IncomingMessage, OutgoingHttpHeaders, Server, ServerResponse } from 'node:http'
 import type { Socket } from 'node:net'
-import { injectEmbed, parseEmbed } from './embed.js'
+import { injectEmbed, injectSession, parseSessionView } from './embed.js'
 
 /** Where the proxied requests go: the loopback Harness listener. */
 export interface Upstream {
@@ -395,9 +395,9 @@ export function createProxy(options: ProxyOptions): ProxyHandle {
     }
     const upstreamBase = baseOf(upstream)
     const transport = upstream.protocol === 'https:' ? httpsRequest : httpRequest
-    const embed = parseEmbed(url.search)
+    const view = parseSessionView(url.search)
     const requestHeaders = rewriteRequestHeaders(request.headers, upstream)
-    if (embed !== undefined) delete requestHeaders['accept-encoding']
+    if (view !== undefined) delete requestHeaders['accept-encoding']
     const outgoing = transport({
       host: upstream.host,
       port: upstream.port,
@@ -432,11 +432,15 @@ export function createProxy(options: ProxyOptions): ProxyHandle {
         response.end()
         return
       }
-      if (embed !== undefined && String(upstreamResponse.headers['content-type'] ?? '').startsWith('text/html')) {
+      if (view !== undefined && String(upstreamResponse.headers['content-type'] ?? '').startsWith('text/html')) {
         const chunks: Buffer[] = []
         upstreamResponse.on('data', (chunk: Buffer) => chunks.push(chunk))
         upstreamResponse.on('end', () => {
-          const body = Buffer.from(injectEmbed(Buffer.concat(chunks).toString('utf8'), embed.session), 'utf8')
+          const html = Buffer.concat(chunks).toString('utf8')
+          const injected = view.embed
+            ? injectEmbed(html, view.session)
+            : injectSession(html, view.session ?? '')
+          const body = Buffer.from(injected, 'utf8')
           delete headers['content-encoding']
           headers['content-length'] = String(body.length)
           stats.proxied += 1

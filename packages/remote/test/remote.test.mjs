@@ -27,6 +27,12 @@ import {
   normalizeStrategyInput,
   resolveStrategy,
 } from '../lib/detect.js'
+import {
+  EMBED_CSS,
+  injectEmbed,
+  injectSession,
+  parseSessionView,
+} from '../lib/embed.js'
 
 /** Settings the proxy reads on every request. */
 function settings(overrides = {}) {
@@ -153,6 +159,55 @@ test('public URL validation rejects hazards and normalizes the path', () => {
   assert.equal(normalizePublicUrl('https://dsh.example.com/?next=1'), undefined)
   assert.equal(normalizePublicUrl('ftp://dsh.example.com/'), undefined)
   assert.equal(normalizePublicUrl('  '), undefined)
+})
+
+test('session views: embed keeps the chrome-less view, session alone deep-links the full UI', () => {
+  assert.deepEqual(parseSessionView('?embed=1'), { embed: true })
+  assert.deepEqual(parseSessionView('?embed=1&session=session-a'), { embed: true, session: 'session-a' })
+  assert.deepEqual(parseSessionView('?session=session-a'), { embed: false, session: 'session-a' })
+  assert.equal(parseSessionView('?session='), undefined)
+  assert.equal(parseSessionView('?x=1'), undefined)
+
+  const html = '<html><body>stock</body></html>'
+  const full = injectSession(html, 'session-a')
+  assert.ok(full.includes('session-a'))
+  assert.ok(!full.includes(EMBED_CSS), 'the full-UI deep link must not hide the sidebar')
+  const embedded = injectEmbed(html, 'session-a')
+  assert.ok(embedded.includes(EMBED_CSS))
+})
+
+test('the remote link service publishes the public session URL', async () => {
+  const { apply, sessionDeepLink } = await import('../lib/index.js')
+  const provided = {}
+  const ctx = {
+    logger: { info() {}, warn() {}, error() {} },
+    effect() {},
+    get() {
+      return undefined
+    },
+    provide(name, value) {
+      provided[name] = value
+    },
+  }
+  apply(ctx, { enabled: false, autoSignIn: false, publicUrl: 'https://dsh.example.com/ui' })
+  const link = provided.dshRemote
+  assert.ok(link, 'the dshRemote service must be provided even while the proxy is off')
+  assert.equal(link.publicUrl, 'https://dsh.example.com/ui/')
+  assert.equal(link.sessionUrl('session-abc'), undefined, 'a disabled proxy must not advertise a dead link')
+  assert.equal(sessionDeepLink('https://dsh.example.com/ui', 'session-abc'), 'https://dsh.example.com/ui/?session=session-abc')
+  assert.equal(sessionDeepLink('not a url', 'session-abc'), undefined)
+  assert.equal(sessionDeepLink('https://dsh.example.com/', ''), undefined)
+
+  const invalidProvided = {}
+  const invalidCtx = {
+    ...ctx,
+    provide(name, value) {
+      invalidProvided[name] = value
+    },
+  }
+  apply(invalidCtx, { enabled: false, autoSignIn: false, publicUrl: 'not a url' })
+  assert.equal(invalidProvided.dshRemote.publicUrl, '')
+  assert.equal(invalidProvided.dshRemote.sessionUrl('session-abc'), undefined)
 })
 
 test('profile detection follows the strongest signal', () => {
@@ -310,6 +365,25 @@ test('an unauthorized index redirects once to the Host-minted URL', async () => 
 
     const asset = await call(harness.port, { path: '/assets/app.js' })
     assert.equal(asset.status, 401, 'a static asset 401 must never bootstrap')
+  } finally {
+    await harness.close()
+  }
+})
+
+test('the proxy injects the full-UI Session selector for ?session', async () => {
+  const harness = await startProxy()
+  try {
+    const full = await call(harness.port, { path: '/?session=session-a', headers: { cookie: 'dsh-auth-abc=1' } })
+    assert.equal(full.status, 200)
+    assert.ok(full.body.includes('session-a'), 'the session id must reach the injected script')
+    assert.ok(!full.body.includes('dsh-utils-embed'), 'the full-UI link must not install the embed style')
+
+    const embedded = await call(harness.port, {
+      path: '/?embed=1&session=session-a',
+      headers: { cookie: 'dsh-auth-abc=1' },
+    })
+    assert.equal(embedded.status, 200)
+    assert.ok(embedded.body.includes('dsh-utils-embed'), 'embed keeps the style payload')
   } finally {
     await harness.close()
   }

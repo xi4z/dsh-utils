@@ -28,12 +28,15 @@
  * volatile: the component re-reads the values on each event, so a save in the
  * settings page takes effect without a restart.
  *
- * Ported from `@local/dsh-plugin-qq-notify` 0.2.0 — same message
- * templates, same `DSH_QQ_NOTIFY_*` overrides for non-secret fields, same
- * delivery semantics — with the settings schema, live config reads, and the
- * `dsh-utils` bundle wiring added. `gotifyToken` is the one deliberate
- * exception: an explicit write-only secret (`role('secret')`), never expanded
- * from the environment.
+ * Ported from `@local/dsh-plugin-qq-notify` 0.2.0 — same
+ * `DSH_QQ_NOTIFY_*` overrides for non-secret fields and the same delivery
+ * semantics — with the settings schema, live config reads, and the
+ * `dsh-utils` bundle wiring added. The message body is deliberately **not**
+ * configurable: every notification uses the fixed templates below. Every
+ * message ends with a `跳转至会话` link when the `dsh-remote` row exposes a
+ * usable `publicUrl` (the reverse-proxy entry publishes the UI). `gotifyToken`
+ * is the one deliberate exception: an explicit write-only secret
+ * (`role('secret')`), never expanded from the environment.
  *
  * @module dsh-utils/notify
  */
@@ -94,10 +97,6 @@ const DEFAULTS = {
   /** 默认只记日志不发消息：确认配置无误后再关。 */
   dryRun: true,
   traceFile: '',
-  /** Mustache-lite message templates; empty means the built-in default. */
-  template: '',
-  approvalTemplate: '',
-  questionTemplate: '',
 } as const
 
 /** Environment overrides, so a deployment can inject secrets without editing the patch. */
@@ -149,9 +148,6 @@ export const Config = z.object({
   timeoutMs: z.natural().min(100).default(DEFAULTS.timeoutMs).description('Single HTTP timeout; one retry follows.').volatile(),
   dryRun: z.boolean().default(DEFAULTS.dryRun).description('Log the payload instead of sending it.').volatile(),
   traceFile: z.string().default(DEFAULTS.traceFile).description('Optional JSONL diagnostics file.').volatile(),
-  template: z.string().default(DEFAULTS.template).description('Turn-end message template; empty = built-in default.').volatile(),
-  questionTemplate: z.string().default(DEFAULTS.questionTemplate).description('Question message template; empty = built-in default.').volatile(),
-  approvalTemplate: z.string().default(DEFAULTS.approvalTemplate).description('Approval message template; empty = built-in default.').volatile(),
 })
 
 /** Volatile Config fields arrive as live references; `.get()` snapshots. */
@@ -188,9 +184,6 @@ export interface NotifyConfig {
   readonly timeoutMs?: MaybeRef<number>
   readonly dryRun?: MaybeRef<boolean>
   readonly traceFile?: MaybeRef<string>
-  readonly template?: MaybeRef<string>
-  readonly questionTemplate?: MaybeRef<string>
-  readonly approvalTemplate?: MaybeRef<string>
 }
 
 /** Normalized options with every default applied. */
@@ -219,9 +212,6 @@ interface Options {
   timeoutMs: number
   dryRun: boolean
   traceFile: string
-  template: string
-  questionTemplate: string
-  approvalTemplate: string
 }
 
 /** Reading a Loader volatile reference, or a plain value, as one concrete value. */
@@ -235,11 +225,6 @@ function unwrap<T>(value: MaybeRef<T> | undefined): T | undefined {
 /** A trimmed non-empty string, or the fallback. */
 function str(value: unknown, fallback = ''): string {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : fallback
-}
-
-/** A string that preserves its own whitespace (templates). */
-function text(value: unknown, fallback = ''): string {
-  return typeof value === 'string' ? value : fallback
 }
 
 /** Read one environment variable, trimmed; unset or blank yields ''. */
@@ -470,9 +455,6 @@ export function normalizeOptions(config: NotifyConfig | undefined): Options {
     timeoutMs: num(value<number>('timeoutMs'), DEFAULTS.timeoutMs, 1),
     dryRun: bool(value<boolean>('dryRun'), DEFAULTS.dryRun),
     traceFile: str(value<string>('traceFile'), DEFAULTS.traceFile),
-    template: text(value<string>('template'), DEFAULTS.template),
-    questionTemplate: text(value<string>('questionTemplate'), DEFAULTS.questionTemplate),
-    approvalTemplate: text(value<string>('approvalTemplate'), DEFAULTS.approvalTemplate),
   }
   for (const [key, envKey] of Object.entries(ENV)) {
     const raw = process.env[envKey]
@@ -696,6 +678,19 @@ export const DEFAULT_APPROVAL_TEMPLATE = [
   '原因: {reason}',
 ].join('\n')
 
+/** Fixed label of the deep-link line appended to every notification. */
+export const SESSION_LINK_LABEL = '跳转至会话'
+
+/**
+ * Append the fixed `跳转至会话` line when the reverse-proxy component resolved
+ * a public session URL. Without a usable public URL the line is omitted rather
+ * than emitting a dead link.
+ */
+export function withSessionLink(body: string, sessionUrl?: string): string {
+  const url = typeof sessionUrl === 'string' ? sessionUrl.trim() : ''
+  return url === '' ? body : `${body}\n${SESSION_LINK_LABEL}: ${url}`
+}
+
 /** Inputs for a turn-end message. */
 export interface TurnMessageInput {
   readonly sessionId: unknown
@@ -704,12 +699,13 @@ export interface TurnMessageInput {
   readonly error?: string
   readonly reply?: string
   readonly summaryChars?: number
-  readonly template?: string
+  /** Public deep link to this Session; omitted when dsh-remote has no publicUrl. */
+  readonly sessionUrl?: string
   readonly device?: string
   readonly host?: string
 }
 
-/** Compact body of a turn-completion message. */
+/** Compact body of a turn-completion message (fixed template). */
 export function renderMessage(input: TurnMessageInput): string {
   const values: Record<string, unknown> = {
     sessionId: String(input.sessionId).replace(/^session-/, '').slice(0, 8),
@@ -722,7 +718,8 @@ export function renderMessage(input: TurnMessageInput): string {
     host: input.host ?? input.device ?? '',
     ...stamp(),
   }
-  return fill(input.template || DEFAULT_TEMPLATE, values) || `[DSH] 会话${values.status}`
+  const body = fill(DEFAULT_TEMPLATE, values) || `[DSH] 会话${values.status}`
+  return withSessionLink(body, input.sessionUrl)
 }
 
 /** Inputs for a question-request message. */
@@ -732,12 +729,13 @@ export interface QuestionMessageInput {
   readonly question?: string
   readonly detail?: string
   readonly options?: string
-  readonly template?: string
+  /** Public deep link to this Session; omitted when dsh-remote has no publicUrl. */
+  readonly sessionUrl?: string
   readonly device?: string
   readonly host?: string
 }
 
-/** Compact body of a question-request message (the agent is blocked on you). */
+/** Compact body of a question-request message (fixed template). */
 export function renderQuestionMessage(input: QuestionMessageInput): string {
   const values: Record<string, unknown> = {
     sessionId: String(input.sessionId).replace(/^session-/, '').slice(0, 8),
@@ -749,7 +747,8 @@ export function renderQuestionMessage(input: QuestionMessageInput): string {
     host: input.host ?? input.device ?? '',
     ...stamp(),
   }
-  return fill(input.template || DEFAULT_QUESTION_TEMPLATE, values) || '[DSH] 需要你回答'
+  const body = fill(DEFAULT_QUESTION_TEMPLATE, values) || '[DSH] 需要你回答'
+  return withSessionLink(body, input.sessionUrl)
 }
 
 /** Inputs for an approval-request message. */
@@ -758,12 +757,13 @@ export interface ApprovalMessageInput {
   readonly cwd?: string
   readonly toolName?: string
   readonly reason?: string
-  readonly template?: string
+  /** Public deep link to this Session; omitted when dsh-remote has no publicUrl. */
+  readonly sessionUrl?: string
   readonly device?: string
   readonly host?: string
 }
 
-/** Compact body of an approval-request message. */
+/** Compact body of an approval-request message (fixed template). */
 export function renderApprovalMessage(input: ApprovalMessageInput): string {
   const values: Record<string, unknown> = {
     sessionId: String(input.sessionId).replace(/^session-/, '').slice(0, 8),
@@ -774,7 +774,8 @@ export function renderApprovalMessage(input: ApprovalMessageInput): string {
     host: input.host ?? input.device ?? '',
     ...stamp(),
   }
-  return fill(input.template || DEFAULT_APPROVAL_TEMPLATE, values) || '[DSH] 需要授权'
+  const body = fill(DEFAULT_APPROVAL_TEMPLATE, values) || '[DSH] 需要授权'
+  return withSessionLink(body, input.sessionUrl)
 }
 
 /** One diagnostic trace sink; empty path disables tracing. */
@@ -1035,6 +1036,32 @@ interface TurnState {
   notified: boolean
 }
 
+/** Service name the `dsh-remote` row provides (it owns the public URL). */
+const REMOTE_LINK_SERVICE = 'dshRemote'
+
+/** Structural slice of the reverse-proxy link service; absent when that row is not installed. */
+interface RemoteLinkServiceLike {
+  sessionUrl?(sessionId: string): string | undefined
+  readonly publicUrl?: string
+}
+
+/**
+ * Resolve the public deep link for one Session through the `dsh-remote` service.
+ * Read on every notification (not at activation) because the Loader may mount
+ * that row after this one; a missing service or an empty `publicUrl` simply
+ * means no link line.
+ */
+function remoteSessionUrl(ctx: Context, sessionId: string): string | undefined {
+  try {
+    const get = (ctx as unknown as { get?: (name: string) => unknown }).get
+    const service = get?.call(ctx, REMOTE_LINK_SERVICE) as RemoteLinkServiceLike | undefined
+    const url = service?.sessionUrl?.(sessionId)
+    return typeof url === 'string' && url.trim() !== '' ? url.trim() : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Activate the component.
  * @param ctx - host Cordis context.
@@ -1155,7 +1182,7 @@ export function apply(ctx: Context, config: NotifyConfig = {}): void {
               question: questions[0]?.question,
               detail: questions[0]?.detail,
               options: (questions[0]?.options ?? []).join(' / '),
-              template: cfg.questionTemplate,
+              sessionUrl: remoteSessionUrl(ctx, id),
               device: cfg.deviceLabel,
               host: cfg.deviceName,
             })
@@ -1167,7 +1194,7 @@ export function apply(ctx: Context, config: NotifyConfig = {}): void {
             cwd: session.header?.cwd,
             question: '计划已提交，等待你确认',
             detail: parsePlan(data.arguments),
-            template: cfg.questionTemplate,
+            sessionUrl: remoteSessionUrl(ctx, id),
             device: cfg.deviceLabel,
             host: cfg.deviceName,
           }))
@@ -1193,7 +1220,7 @@ export function apply(ctx: Context, config: NotifyConfig = {}): void {
           cwd: session.header?.cwd,
           toolName: typeof data.toolName === 'string' ? data.toolName : undefined,
           reason: typeof (data as { reason?: unknown }).reason === 'string' ? (data as { reason: string }).reason : undefined,
-          template: cfg.approvalTemplate,
+          sessionUrl: remoteSessionUrl(ctx, id),
           device: cfg.deviceLabel,
           host: cfg.deviceName,
         }))
@@ -1248,7 +1275,7 @@ export function apply(ctx: Context, config: NotifyConfig = {}): void {
       error: state.error,
       reply: state.reply,
       summaryChars: cfg.summaryChars,
-      template: cfg.template,
+      sessionUrl: remoteSessionUrl(ctx, agent.id),
       device: cfg.deviceLabel,
       host: cfg.deviceName,
     })
