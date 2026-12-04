@@ -16,7 +16,7 @@ import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/p
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { discoverPresets } from './presets.js';
 import { readSharedRepoState, sharedKeyStatus } from './global-repo.js';
-import { readRepoState, runGit, targetPath } from './git.js';
+import { gitIdentityEnv, readRepoState, runGit, targetPath } from './git.js';
 import { AgentsError, dshHome, errorMessage, exists, serviceOf, stringList, } from './util.js';
 import { sharedPresetId } from './shared.js';
 /** Directory trees never copied into the shared repository. */
@@ -157,7 +157,10 @@ export async function publishPresets(ctx, options, body) {
     let commit = '';
     const staged = await runGit(['-C', target, 'diff', '--cached', '--quiet', '--', '.dsh/preset'], undefined, key.file);
     if (staged.code !== 0) {
-        const committed = await runGit(['-C', target, 'commit', '-m', message, '--', '.dsh/preset'], undefined, key.file);
+        // A CI runner may have no committer identity; fall back explicitly instead
+        // of letting the publish fail with "Author identity unknown".
+        const identity = await gitIdentityEnv(target, key.file);
+        const committed = await runGit(['-C', target, 'commit', '-m', message, '--', '.dsh/preset'], undefined, key.file, identity);
         if (committed.code !== 0)
             throw pullError('提交共享预设失败', committed);
         const head = await runGit(['-C', target, 'rev-parse', 'HEAD'], undefined, key.file);

@@ -83,5 +83,16 @@ export declare function validateBranch(raw: string): string;
 /** Validate the target folder under skills/. */
 export declare function validateSubdir(raw: string): string;
 /** Run one git command without a shell, with prompts disabled. */
-export declare function runGit(args: string[], cwd: string | undefined, keyFile: string | undefined): Promise<GitOutcome>;
+export declare function runGit(args: string[], cwd: string | undefined, keyFile: string | undefined, extraEnv?: NodeJS.ProcessEnv): Promise<GitOutcome>;
+/**
+ * Environment that lets `git commit` succeed without a configured identity.
+ *
+ * GitHub-hosted runners (and some minimal containers) refuse to guess an
+ * author. An explicit identity from `user.name`/`user.email` wins; otherwise a
+ * clearly synthetic `dsh-utils@localhost` is used so publishing is not blocked.
+ * @param cwd - repository to inspect.
+ * @param keyFile - deploy key for the read-only config probes.
+ * @returns environment overrides for the commit, empty when git is configured.
+ */
+export declare function gitIdentityEnv(cwd: string, keyFile: string | undefined): Promise<NodeJS.ProcessEnv>;
 export {};

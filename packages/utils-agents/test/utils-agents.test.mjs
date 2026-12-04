@@ -676,6 +676,29 @@ test('pushes published presets to the shared repository origin', async (t) => {
   assert.equal(remoteHead, published.body.commit)
 })
 
+test('publishing commits with a fallback identity when git has none', async (t) => {
+  const { connection, root } = await setup(t)
+  const repo = join(root, 'identity-work')
+  await mkdir(join(repo, '.dsh', 'preset', 'seed'), { recursive: true })
+  await writeFile(join(repo, '.dsh', 'preset', 'seed', 'preset.yml'), 'name: seed\n')
+  await git(['init', '--quiet', '--initial-branch=main'], repo)
+  await git(['add', '--all'], repo)
+  await git(['commit', '--quiet', '-m', 'seed'], repo)
+  // GitHub runners refuse to guess an author; make the repository refuse too.
+  await git(['config', 'user.useConfigOnly', 'true'], repo)
+  await git(['config', '--unset-all', 'user.name'], repo).catch(() => {})
+  await git(['config', '--unset-all', 'user.email'], repo).catch(() => {})
+
+  const saved = await call(connection, ROUTE_PATHS.sharedRepo, {
+    method: 'POST',
+    body: { repoUrl: 'file://' + repo, branch: 'main', targetDir: repo, recurseSubmodules: false },
+  })
+  assert.equal(saved.response.status, 200, JSON.stringify(saved.body))
+  const published = await call(connection, ROUTE_PATHS.publish, { method: 'POST', body: { push: false } })
+  assert.equal(published.response.status, 200, JSON.stringify(published.body))
+  assert.match(published.body.commit, /^[0-9a-f]{40}$/)
+})
+
 test('reads and saves the shared skill repository settings and deploy key', async (t) => {
   const { connection, home } = await setup(t)
   const initial = await call(connection, ROUTE_PATHS.sharedRepo)

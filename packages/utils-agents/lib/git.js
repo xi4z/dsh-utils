@@ -396,7 +396,7 @@ const GIT_ENV_BLOCKLIST = [
     'GIT_PREFIX',
 ];
 /** Run one git command without a shell, with prompts disabled. */
-export async function runGit(args, cwd, keyFile) {
+export async function runGit(args, cwd, keyFile, extraEnv) {
     const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
     // A DSH process started from a hook or IDE can inherit GIT_DIR/GIT_WORK_TREE;
     // `git -C <target>` would silently operate on a different repository.
@@ -409,6 +409,7 @@ export async function runGit(args, cwd, keyFile) {
     if (keyFile !== undefined) {
         env.GIT_SSH_COMMAND = 'ssh -i ' + shellQuote(keyFile) + ' -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new';
     }
+    Object.assign(env, extraEnv);
     return await new Promise((resolvePromise) => {
         execFile('git', args, { cwd, env, timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER }, (error, stdout, stderr) => {
             const candidate = error;
@@ -421,6 +422,32 @@ export async function runGit(args, cwd, keyFile) {
             });
         });
     });
+}
+/**
+ * Environment that lets `git commit` succeed without a configured identity.
+ *
+ * GitHub-hosted runners (and some minimal containers) refuse to guess an
+ * author. An explicit identity from `user.name`/`user.email` wins; otherwise a
+ * clearly synthetic `dsh-utils@localhost` is used so publishing is not blocked.
+ * @param cwd - repository to inspect.
+ * @param keyFile - deploy key for the read-only config probes.
+ * @returns environment overrides for the commit, empty when git is configured.
+ */
+export async function gitIdentityEnv(cwd, keyFile) {
+    const name = await runGit(['-C', cwd, 'config', 'user.name'], undefined, keyFile);
+    const email = await runGit(['-C', cwd, 'config', 'user.email'], undefined, keyFile);
+    const authorName = name.code === 0 ? name.stdout.trim() : '';
+    const authorEmail = email.code === 0 ? email.stdout.trim() : '';
+    if (authorName !== '' && authorEmail !== '')
+        return {};
+    const fallbackName = authorName !== '' ? authorName : 'dsh-utils';
+    const fallbackEmail = authorEmail !== '' ? authorEmail : 'dsh-utils@localhost';
+    return {
+        GIT_AUTHOR_NAME: fallbackName,
+        GIT_AUTHOR_EMAIL: fallbackEmail,
+        GIT_COMMITTER_NAME: fallbackName,
+        GIT_COMMITTER_EMAIL: fallbackEmail,
+    };
 }
 /** Build a sanitized git failure. */
 function gitError(prefix, outcome) {

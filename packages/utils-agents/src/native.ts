@@ -18,7 +18,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { discoverPresets } from './presets.js'
 import { readSharedRepoState, sharedKeyStatus } from './global-repo.js'
-import { readRepoState, runGit, targetPath, type GitOutcome } from './git.js'
+import { gitIdentityEnv, readRepoState, runGit, targetPath, type GitOutcome } from './git.js'
 import {
   AgentsError,
   dshHome,
@@ -222,7 +222,10 @@ export async function publishPresets(
   let commit = ''
   const staged = await runGit(['-C', target, 'diff', '--cached', '--quiet', '--', '.dsh/preset'], undefined, key.file)
   if (staged.code !== 0) {
-    const committed = await runGit(['-C', target, 'commit', '-m', message, '--', '.dsh/preset'], undefined, key.file)
+    // A CI runner may have no committer identity; fall back explicitly instead
+    // of letting the publish fail with "Author identity unknown".
+    const identity = await gitIdentityEnv(target, key.file)
+    const committed = await runGit(['-C', target, 'commit', '-m', message, '--', '.dsh/preset'], undefined, key.file, identity)
     if (committed.code !== 0) throw pullError('提交共享预设失败', committed)
     const head = await runGit(['-C', target, 'rev-parse', 'HEAD'], undefined, key.file)
     commit = head.code === 0 ? head.stdout.trim() : ''
