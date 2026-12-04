@@ -26,7 +26,7 @@ import {
   expandAbsolute,
   fileRow,
   findProjectRoot,
-  insideJoin,
+  insideJoinReal,
   presetRoots,
   projectChain,
   scopeOf,
@@ -158,10 +158,15 @@ export async function scanSkills(ctx: Context, presetPath: string): Promise<Skil
   return [...byDirectory.values()].sort((left, right) => left.name.localeCompare(right.name))
 }
 
+/** Upper bound for the frontmatter read; a huge SKILL.md is not a valid skill. */
+export const SKILL_META_MAX_BYTES = 1024 * 1024
+
 /** Read name/description from one SKILL.md frontmatter. */
 async function readSkillMeta(path: string): Promise<{ name: string; description: string }> {
   let text
   try {
+    const info = await lstat(path)
+    if (!info.isFile() || info.size > SKILL_META_MAX_BYTES) return { name: '', description: '' }
     text = await readFile(path, 'utf8')
   } catch {
     return { name: '', description: '' }
@@ -201,9 +206,9 @@ export async function toggleSkill(preset: PresetInfo, relPath: string, enabled: 
   if (name !== 'SKILL.md' && name !== 'SKILL.md.disabled') throw new AgentsError('只允许切换 SKILL.md', 400)
   const sourceName = enabled ? 'SKILL.md.disabled' : 'SKILL.md'
   if (name !== sourceName) throw new AgentsError('开关状态与文件名不一致', 400)
-  const source = insideJoin(preset.path, normalized)
+  const source = await insideJoinReal(preset.path, normalized)
   const targetRel = enabled ? normalized.slice(0, -'.disabled'.length) : normalized + '.disabled'
-  const target = insideJoin(preset.path, targetRel)
+  const target = await insideJoinReal(preset.path, targetRel)
   const info = await lstat(source)
   if (info.isSymbolicLink() || !info.isFile()) throw new AgentsError('技能文件不是普通文件', 409)
   if (await exists(target)) throw new AgentsError('目标文件已存在：' + relative(preset.path, target), 409)
@@ -285,7 +290,7 @@ export async function resolveFileId(
   if (preset === undefined) throw new AgentsError('未知的预设路径', 404)
   const lower = rel.toLowerCase()
   if ((!lower.endsWith('.md') && !lower.endsWith('.md.disabled')) || rel.includes('..')) throw new AgentsError('只允许编辑 .md / .md.disabled 文件', 400)
-  const path = insideJoin(preset.path, rel)
+  const path = await insideJoinReal(preset.path, rel)
   const row = await fileRow(id, rel.split(sep).join('/'), path, preset.id, rel === 'AGENTS.md' ? 'agents' : kindOf(path))
   return { row, path, preset }
 }

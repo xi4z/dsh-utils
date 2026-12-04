@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -968,6 +968,58 @@ test('mirrors the repository as the only source of truth for presets', async (t)
   assert.equal(await readFile(join(home, '.agent-presets', 'mine', 'AGENTS.md'), 'utf8'), '# mine\n', 'a local-only preset is never removed')
 })
 
+test('a checkout whose preset layout is unreadable never prunes managed presets', async (t) => {
+  const { connection, root, home, ctx } = await setup(t)
+  const origin = await createSharedGitRepo(join(root, 'unreadable-origin'), ['team'])
+  const target = join(home, 'unreadable-checkout')
+  const saved = await call(connection, ROUTE_PATHS.sharedRepo, {
+    method: 'POST',
+    body: { repoUrl: 'file://' + origin, branch: 'main', targetDir: target, recurseSubmodules: false },
+  })
+  assert.equal(saved.response.status, 200, JSON.stringify(saved.body))
+  const pulled = await call(connection, ROUTE_PATHS.sharedPull, { method: 'POST', body: {} })
+  assert.equal(pulled.response.status, 200, JSON.stringify(pulled.body))
+
+  const options = normalizeOptions({})
+  const first = await autoSyncSharedPresets(ctx, options)
+  assert.deepEqual(first.results.map((row) => row.id), ['team'])
+  assert.equal(await readFile(join(home, '.agent-presets', 'team', 'AGENTS.md'), 'utf8'), '# team shared\n')
+
+  // The checkout still exists, but its .dsh layout is gone (branch switch,
+  // partial checkout, permissions). That is not proof the preset was deleted.
+  await rename(join(target, '.dsh'), join(target, '.dsh-moved'))
+  const after = await autoSyncSharedPresets(ctx, options)
+  assert.deepEqual(after.removed, [])
+  assert.equal(await readFile(join(home, '.agent-presets', 'team', 'AGENTS.md'), 'utf8'), '# team shared\n')
+})
+
+test('publishing a preset skips its nested skill-repository checkout', async (t) => {
+  const { connection, root, home } = await setup(t)
+  const origin = await createSharedGitRepo(join(root, 'publish-origin'), ['seed'])
+  const target = join(home, 'publish-checkout')
+  const saved = await call(connection, ROUTE_PATHS.sharedRepo, {
+    method: 'POST',
+    body: { repoUrl: 'file://' + origin, branch: 'main', targetDir: target, recurseSubmodules: false },
+  })
+  assert.equal(saved.response.status, 200, JSON.stringify(saved.body))
+  const pulled = await call(connection, ROUTE_PATHS.sharedPull, { method: 'POST', body: {} })
+  assert.equal(pulled.response.status, 200, JSON.stringify(pulled.body))
+
+  const clone = join(home, '.agent-presets', 'demo', 'skills', 'skills-repo')
+  await mkdir(join(clone, '.git'), { recursive: true })
+  await writeFile(join(clone, 'secret.txt'), 'private\n')
+
+  const published = await call(connection, ROUTE_PATHS.publish, {
+    method: 'POST',
+    body: { ids: ['demo'], push: false },
+  })
+  assert.equal(published.response.status, 200, JSON.stringify(published.body))
+  const leaked = await readFile(join(target, '.dsh', 'preset', 'demo', 'skills', 'skills-repo', 'secret.txt'), 'utf8')
+    .then(() => true, () => false)
+  assert.equal(leaked, false, 'the private checkout must not be published')
+  assert.equal(await readFile(join(target, '.dsh', 'preset', 'demo', 'preset.yml'), 'utf8').then(() => true), true)
+})
+
 test('the periodic refresh never merges over local changes', async (t) => {
   const { connection, root, home, ctx } = await setup(t)
   const origin = await createSharedGitRepo(join(root, 'dirty-origin'), ['team'])
@@ -1097,4 +1149,41 @@ test('rejects traversal file ids and invalid repo settings', async (t) => {
     body: { presetId: 'demo', repoUrl: 'https://github.com/example/skills', branch: 'main', targetSubdir: '../escape' },
   })
   assert.equal(badDir.response.status, 400)
+
+  const extUrl = await call(connection, ROUTE_PATHS.repo, {
+    method: 'POST',
+    body: { presetId: 'demo', repoUrl: 'ext::sh -c echo', branch: 'main', targetSubdir: 'skills-repo' },
+  })
+  assert.equal(extUrl.response.status, 400, JSON.stringify(extUrl.body))
+})
+
+test('file ids cannot escape a preset through a directory symlink', async (t) => {
+  const { root, preset, connection } = await setup(t)
+  const outside = join(root, 'outside')
+  await mkdir(outside, { recursive: true })
+  await writeFile(join(outside, 'AGENTS.md'), '# outside\n')
+  await symlink(outside, join(preset, 'skills', 'escape'), 'dir')
+  const id = 'preset:' + Buffer.from(preset).toString('base64url') + ':'
+    + Buffer.from('skills/escape/AGENTS.md').toString('base64url')
+
+  const read = await call(connection, ROUTE_PATHS.file, { query: { id, sessionId: 'test' } })
+  assert.equal(read.response.status, 400, JSON.stringify(read.body))
+  const write = await call(connection, ROUTE_PATHS.file, {
+    method: 'POST',
+    query: { sessionId: 'test' },
+    body: { id, content: '# pwn\n', baseMtimeMs: null },
+  })
+  assert.equal(write.response.status, 400, JSON.stringify(write.body))
+  assert.equal(await readFile(join(outside, 'AGENTS.md'), 'utf8'), '# outside\n')
+})
+
+test('the shared checkout refuses system and home roots', async (t) => {
+  const { connection } = await setup(t)
+  for (const targetDir of ['/', '/etc']) {
+    const saved = await call(connection, ROUTE_PATHS.sharedRepo, {
+      method: 'POST',
+      body: { repoUrl: 'https://github.com/example/skills', branch: 'main', targetDir, recurseSubmodules: false },
+    })
+    assert.equal(saved.response.status, 400, targetDir + ': ' + JSON.stringify(saved.body))
+  }
 })

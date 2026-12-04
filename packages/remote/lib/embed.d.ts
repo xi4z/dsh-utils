@@ -10,6 +10,12 @@
  *
  * @module dsh-utils/remote/embed
  */
+/**
+ * Normalize an untrusted Session id.
+ * @param raw - query-string value or a caller-supplied id.
+ * @returns the trimmed id when it matches the accepted shape, else undefined.
+ */
+export declare function normalizeSessionId(raw: string | null | undefined): string | undefined;
 /** Hides every Host chrome surface an embedded view must not offer. */
 export declare const EMBED_CSS: string;
 /**

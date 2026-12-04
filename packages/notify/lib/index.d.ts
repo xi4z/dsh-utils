@@ -43,7 +43,6 @@
 import type { Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 export declare const name = "dsh-notify";
-export declare const inject: string[];
 /** Turn-end reasons a deployment may subscribe to. */
 export declare const NOTIFY_REASONS: readonly ["completed", "error", "aborted", "blocked"];
 export type NotifyReason = (typeof NOTIFY_REASONS)[number];

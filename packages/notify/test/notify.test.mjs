@@ -49,7 +49,8 @@ function fakeContext(roots, services = {}) {
     emit(event, ...args) {
       for (const handler of listeners.get(event) ?? []) handler(...args)
     },
-    agents: { roots: () => roots },
+    // Host 0.2.2 exposes list() only (no roots()); the fake mirrors that.
+    agents: { list: () => roots },
     effect(factory) {
       const disposer = factory()
       return () => {
@@ -193,12 +194,13 @@ test('group targets use send_group_msg', async (t) => {
   assert.equal(mock.requests[0].body.group_id, '20002')
 })
 
-test('subagent sessions and filtered reasons stay silent', async (t) => {
+test('subagent sessions stay silent unless includeSubagents is on', async (t) => {
   const mock = await startMock()
   t.after(() => mock.close())
   const root = { id: 'root', session: { header: {} } }
-  const child = { id: 'child', session: { header: {} } }
+  const child = { id: 'child', session: { header: { origin: 'subagent' } } }
   const ctx = fakeContext([root])
+  let includeSubagents = false
   apply(ctx, {
     enabled: true,
     transport: 'onebot',
@@ -206,12 +208,12 @@ test('subagent sessions and filtered reasons stay silent', async (t) => {
     targetType: 'private',
     targetId: '1',
     notifyOnReasons: ['completed'],
-    includeSubagents: false,
+    includeSubagents: { get: () => includeSubagents },
     dryRun: false,
     timeoutMs: 3000,
   })
 
-  // Child agent: not a root, must be skipped.
+  // Child agent: header.origin === 'subagent', must be skipped.
   ctx.emit('session/event', { id: 'child' }, { type: 'turn/start', data: { turn: 1 } })
   ctx.emit('session/event', { id: 'child' }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
   ctx.emit('agent/status', { agent: child, status: 'running' })
@@ -225,6 +227,12 @@ test('subagent sessions and filtered reasons stay silent', async (t) => {
   await settle()
 
   assert.equal(mock.requests.length, 0)
+
+  // Turning the live switch on lets the same subagent notify.
+  includeSubagents = true
+  ctx.emit('agent/status', { agent: child, status: 'idle' })
+  await settle()
+  assert.equal(mock.requests.length, 1)
 })
 
 test('dryRun logs instead of calling OneBot', async (t) => {
@@ -805,7 +813,7 @@ test('normalizeTargets drops malformed entries and fills defaults', async () => 
 test('the component declares its mount identity, service, and settings schema', async () => {
   const mod = await import('../lib/index.js')
   assert.equal(mod.name, 'dsh-notify')
-  assert.deepEqual(mod.inject, ['agents'])
+  assert.equal(mod.inject, undefined, 'the component reads no Host service (subagent detection is session-header based)')
   assert.ok(mod.Config, 'the bundle needs a Config export for the settings page')
 })
 

@@ -9,25 +9,25 @@ importers:
   .:
     dependencies:
       '@xi4z/dsh-utils-approval-policy':
-        specifier: 1.1.2
+        specifier: 1.1.3
         version: link:packages/approval-policy
       '@xi4z/dsh-utils-approval-qq':
-        specifier: 1.1.2
+        specifier: 1.1.3
         version: link:packages/approval-qq
       '@xi4z/dsh-utils-notify':
-        specifier: 1.1.2
+        specifier: 1.1.3
         version: link:packages/notify
       '@xi4z/dsh-utils-remote':
-        specifier: 1.1.2
+        specifier: 1.1.3
         version: link:packages/remote
       '@xi4z/dsh-utils-retry':
-        specifier: 1.1.2
+        specifier: 1.1.3
         version: link:packages/retry
       '@xi4z/dsh-utils-ui':
-        specifier: 1.1.2
+        specifier: 1.1.3
         version: link:packages/ui
       '@xi4z/dsh-utils-utils-agents':
-        specifier: 1.1.2
+        specifier: 1.1.3
         version: link:packages/utils-agents
     devDependencies:
       '@deepseek-ai/cordis':

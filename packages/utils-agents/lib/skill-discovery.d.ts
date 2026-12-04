@@ -12,6 +12,8 @@
 import type { Context } from '@deepseek-ai/cordis';
 /** Provider name reported in the skill catalog. */
 export declare const PROVIDER_NAME = "utils-agents";
+/** Largest `SKILL.md` this provider reads; a bigger file is not a usable skill. */
+export declare const SKILL_FILE_MAX_BYTES: number;
 export declare const SKILL_DISCOVERY_DEFAULTS: {
     minDepth: number;
     maxDepth: number;

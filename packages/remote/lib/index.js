@@ -29,6 +29,7 @@ import z from '@deepseek-ai/schemastery';
 import { installSignIn, } from './signin.js';
 import { detectProfile, normalizeStrategyInput, resolveStrategy, } from './detect.js';
 import { createProxy, isLoopbackHost, normalizePublicUrl, } from './proxy.js';
+import { normalizeSessionId } from './embed.js';
 /** Row name; the Loader mounts this package under `dsh-remote`. */
 export const name = 'dsh-remote';
 /** The two Host services the row cannot work without. */
@@ -43,7 +44,7 @@ const DEFAULTS = {
     autoBootstrap: true,
     allowRemoteListen: false,
     bootstrapMaxPerMinute: 6,
-    logAuthCookie: true,
+    logAuthCookie: false,
     autoSignIn: true,
     signInMaxPerMinute: 30,
 };
@@ -81,7 +82,7 @@ export const Config = z.object({
         .description('Redirect budget per peer per minute; stops a rejected cookie from ping-ponging.')
         .volatile(),
     logAuthCookie: z.boolean().default(DEFAULTS.logAuthCookie)
-        .description('Echo a freshly minted dsh-auth-* cookie into the Host log. The value is a live session credential.')
+        .description('Echo a freshly minted dsh-auth-* cookie into the Host log. Off by default: the value is a live session credential.')
         .volatile(),
     autoSignIn: z.boolean().default(DEFAULTS.autoSignIn)
         .description('Sign a cookie-less browser into the Host\'s own port with its live launch token; independent of enabled.')
@@ -105,8 +106,8 @@ export const LINK_SERVICE = 'dshRemote';
  */
 export function sessionDeepLink(publicUrl, sessionId) {
     const root = normalizePublicUrl(String(publicUrl ?? ''))?.href ?? '';
-    const id = String(sessionId ?? '').trim();
-    if (root === '' || id === '')
+    const id = normalizeSessionId(String(sessionId ?? ''));
+    if (root === '' || id === undefined)
         return undefined;
     const url = new URL(root);
     url.searchParams.set('session', id);
@@ -198,14 +199,15 @@ export function apply(ctx, config = {}) {
     const provide = ctx.provide;
     provide?.call(ctx, LINK_SERVICE, createLinkService(config));
     const connection = ctx.connection;
-    /** Direct-port sign-in is independent of the proxy switch: it serves the host's own listener. */
-    if (initial.autoSignIn) {
-        installSignIn(ctx, connection, {
-            autoSignIn: config.autoSignIn,
-            signInMaxPerMinute: config.signInMaxPerMinute,
-            publicUrl: config.publicUrl,
-        });
-    }
+    // Direct-port sign-in is independent of the proxy switch: it serves the host's
+    // own listener. The wrapper reads the switch and the budget on every request,
+    // so installing it once and toggling `autoSignIn` later applies without a
+    // restart (the patch itself is inert while the switch is off).
+    installSignIn(ctx, connection, {
+        autoSignIn: config.autoSignIn,
+        signInMaxPerMinute: config.signInMaxPerMinute,
+        publicUrl: config.publicUrl,
+    });
     if (!initial.enabled)
         return;
     if (!isLoopbackHost(initial.listenHost) && !initial.allowRemoteListen) {

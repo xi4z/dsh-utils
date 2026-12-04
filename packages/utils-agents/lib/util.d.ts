@@ -160,6 +160,16 @@ export declare function presetStorageName(id: string): string;
 export declare function expandAbsolute(raw: string): string;
 /** Join a relative path under a root and refuse escapes. */
 export declare function insideJoin(root: string, rel: string): string;
+/**
+ * Resolve `rel` under `root`, then verify that the real path (following any
+ * directory symlinks) still stays inside the real root. `insideJoin` alone is a
+ * lexical check: a symlinked directory inside a preset would otherwise let a
+ * caller read or write Markdown outside the preset.
+ * @param root - preset directory.
+ * @param rel - relative path to resolve.
+ * @returns the original (non-real) absolute path after validation.
+ */
+export declare function insideJoinReal(root: string, rel: string): Promise<string>;
 /** Whether a path is strictly inside a directory. */
 export declare function isInside(parent: string, child: string): boolean;
 /** Whether a directory exists and is a directory. */
@@ -183,7 +193,16 @@ export declare function writeTextFile(path: string, content: string, baseMtimeMs
     bytes: number;
     mtimeMs: number | null;
 }>;
-/** Parse one buffered JSON request body, with a size cap. */
+/**
+ * Read one JSON request body with a real size cap.
+ *
+ * The carrier allows a buffered route far more than this limit, and
+ * `request.text()` would materialize the whole body before the old check ran.
+ * The stream is read incrementally (and cancelled) so an oversized request is
+ * rejected without buffering it in full.
+ * @param request - incoming fetch request.
+ * @returns the parsed JSON value.
+ */
 export declare function readJsonBody(request: Request): Promise<unknown>;
 /** Trimmed non-empty text, or null. */
 export declare function optionalText(value: string | null | undefined): string | null;

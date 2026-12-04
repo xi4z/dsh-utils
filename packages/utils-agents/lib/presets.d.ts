@@ -16,6 +16,8 @@ export declare function discoverPresets(ctx: Context, options: Options): Promise
 export declare function presetById(ctx: Context, options: Options, id: string): Promise<PresetInfo>;
 /** Scan skills/ for SKILL.md and SKILL.md.disabled, one row per skill directory. */
 export declare function scanSkills(ctx: Context, presetPath: string): Promise<SkillRow[]>;
+/** Upper bound for the frontmatter read; a huge SKILL.md is not a valid skill. */
+export declare const SKILL_META_MAX_BYTES: number;
 /** Toggle one preset skill by renaming SKILL.md and SKILL.md.disabled. */
 export declare function toggleSkill(preset: PresetInfo, relPath: string, enabled: boolean): Promise<SkillRow>;
 /** All Markdown files for one preset, AGENTS.md first. */

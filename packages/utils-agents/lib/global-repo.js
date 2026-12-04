@@ -21,14 +21,37 @@
  * @module dsh-utils/utils-agents/global-repo
  */
 import { chmod, mkdir, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join, parse, resolve } from 'node:path';
 import { canonicalRepoUrl, cloneUrlFor, globalKeyPath, runGit, validateBranch, validateRepoUrl, } from './git.js';
-import { IGNORED_DIRS, AgentsError, directoryOf, dshHome, errorMessage, exists, expandAbsolute, walkFiles, } from './util.js';
+import { IGNORED_DIRS, AgentsError, directoryOf, dshHome, errorMessage, exists, expandAbsolute, isInside, walkFiles, } from './util.js';
 import { defaultSkillRepository, readUtilsConfig, writeUtilsConfig, } from './utils-config.js';
 /** Legacy deploy-key file name; never returned to the browser. */
 const KEY_FILE_NAME = 'dsh-utils-ui.deploy-key';
 /** Depth used when counting skills in a shared checkout. */
 const SKILL_SCAN_DEPTH = 8;
+/**
+ * Reject checkout roots that would write into (or recursively scan) a system
+ * or home root. Ordinary project directories stay allowed; a typo such as `/`,
+ * `/etc` or the home directory itself must not become a clone target or a
+ * skill-scan root.
+ * @param target - resolved absolute checkout directory.
+ */
+export function assertSafeTargetDir(target) {
+    const value = resolve(target);
+    const root = parse(value).root;
+    if (value === root)
+        throw new AgentsError('检出目录不能是文件系统根', 400);
+    if (dirname(value) === root)
+        throw new AgentsError('检出目录不能是文件系统根的直接子目录', 400);
+    if (value === resolve(homedir()))
+        throw new AgentsError('检出目录不能是用户主目录', 400);
+    const dsh = resolve(dshHome());
+    if (value === dsh)
+        throw new AgentsError('检出目录不能是 $DSH_HOME 本身', 400);
+    if (isInside(value, dsh))
+        throw new AgentsError('检出目录不能是 $DSH_HOME 的上级目录', 400);
+}
 /** Read the shared repository settings, filling defaults. */
 export async function readSharedRepoState(options) {
     const { config } = await readUtilsConfig();
@@ -56,6 +79,7 @@ export async function saveSharedRepoConfig(ctx, options, body) {
     catch (error) {
         throw new AgentsError('检出目录必须是绝对路径：' + errorMessage(error), 400);
     }
+    assertSafeTargetDir(resolvedTarget);
     if (keyPath !== '') {
         try {
             if (!(await exists(expandAbsolute(keyPath))))
@@ -107,20 +131,26 @@ export async function pullSharedRepo(ctx, options) {
     const snapshot = await readUtilsConfig();
     const current = snapshot.config.skillRepositories[0] ?? defaultSkillRepository(options);
     const synced = await syncRepository(ctx, current, { skipDirty: false });
-    const next = {
-        ...current,
-        lastSync: {
-            at: new Date().toISOString(),
-            ok: true,
-            commit: synced.target.commit ?? '',
-            skills: synced.target.skills,
-            message: synced.message,
-        },
+    const lastSync = {
+        at: new Date().toISOString(),
+        ok: synced.ok,
+        commit: synced.target.commit ?? '',
+        skills: synced.target.skills,
+        message: synced.message,
     };
-    const repositories = snapshot.config.skillRepositories.length > 0
-        ? [next, ...snapshot.config.skillRepositories.slice(1)]
-        : [next];
-    await writeUtilsConfig({ ...snapshot.config, skillRepositories: repositories });
+    // The pull can take minutes; re-read the document and only record the result
+    // when the configured repository still matches the one that was synced.
+    const latest = await readUtilsConfig();
+    const latestList = latest.config.skillRepositories;
+    const base = latestList[0] ?? current;
+    const same = base.repoUrl === current.repoUrl && base.branch === current.branch && base.targetDir === current.targetDir;
+    if (!same) {
+        ctx.logger.warn('utils-agents: shared repository settings changed during the pull; lastSync was not recorded');
+        return { state: base, target: synced.target, key: await sharedKeyStatus(base) };
+    }
+    const next = { ...base, lastSync };
+    const repositories = latestList.length > 0 ? [next, ...latestList.slice(1)] : [next];
+    await writeUtilsConfig({ ...latest.config, skillRepositories: repositories });
     return { state: next, target: synced.target, key: await sharedKeyStatus(next) };
 }
 /**
@@ -157,7 +187,7 @@ export async function updateSkillRepositories(ctx) {
                 ...repository,
                 lastSync: {
                     at: new Date().toISOString(),
-                    ok: true,
+                    ok: synced.ok,
                     commit: synced.target.commit ?? '',
                     skills: synced.target.skills,
                     message: synced.message,
@@ -188,7 +218,17 @@ export async function updateSkillRepositories(ctx) {
     }
     if (dirty) {
         try {
-            await writeUtilsConfig(snapshot.config);
+            // The loop may have run for minutes: re-read and merge each lastSync into
+            // the current document by repository identity instead of writing the
+            // stale snapshot captured before the first git call.
+            const latest = await readUtilsConfig();
+            const merged = latest.config.skillRepositories.map((repository) => {
+                const synced = skillRepositories.find((candidate) => candidate.repoUrl === repository.repoUrl
+                    && candidate.branch === repository.branch
+                    && candidate.targetDir === repository.targetDir);
+                return synced?.lastSync === undefined ? repository : { ...repository, lastSync: synced.lastSync };
+            });
+            await writeUtilsConfig({ ...latest.config, skillRepositories: merged });
         }
         catch (error) {
             ctx.logger.debug('utils-agents: cannot persist skill repository state: ' + errorMessage(error));
@@ -211,6 +251,7 @@ async function syncRepository(ctx, state, options) {
     validateBranch(state.branch);
     if (!isAbsolute(state.targetDir))
         throw new AgentsError('检出目录必须是绝对路径', 400);
+    assertSafeTargetDir(state.targetDir);
     const target = state.targetDir;
     const cloneUrl = cloneUrlFor(parsed, key.file);
     let message = '';
@@ -250,6 +291,7 @@ async function syncRepository(ctx, state, options) {
                     message: '工作区有本地改动，跳过自动更新',
                     changed: false,
                     skipped: true,
+                    ok: true,
                 };
             }
         }
@@ -268,19 +310,25 @@ async function syncRepository(ctx, state, options) {
         changed = before.code !== 0 || after.code !== 0 || before.stdout.trim() !== after.stdout.trim();
         message = changed ? '已快进到最新提交' : '已是最新提交';
     }
+    let ok = true;
     if (state.recurseSubmodules) {
         const sync = await runGit(['-C', target, 'submodule', 'sync', '--recursive'], undefined, key.file);
-        if (sync.code !== 0)
+        if (sync.code !== 0) {
+            ok = false;
+            message += '；子模块 sync 失败';
             ctx.logger.warn('utils-agents: shared submodule sync failed: ' + sync.stderr.trim());
+        }
         const update = await runGit(['-C', target, 'submodule', 'update', '--init', '--recursive'], undefined, key.file);
         if (update.code !== 0) {
+            ok = false;
+            message += '；子模块 update 失败';
             ctx.logger.warn('utils-agents: shared submodule update failed: ' + update.stderr.trim());
         }
         else if (update.stdout.trim() !== '') {
             changed = true;
         }
     }
-    return { target: await targetStatus(ctx, state), message, changed, skipped: false };
+    return { target: await targetStatus(ctx, state), message, changed, skipped: false, ok };
 }
 /** The legacy deploy-key path shared with the old global route. */
 export function sharedStoredKeyPath() {

@@ -10,7 +10,7 @@
  */
 import { lstat, readdir, readFile, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { AGENTS_CANDIDATES, GLOBAL_PRESET, IGNORED_DIRS, AgentsError, agentsHome, decodeIdPart, dshHome, encodeIdPart, errorMessage, exists, expandAbsolute, fileRow, findProjectRoot, insideJoin, presetRoots, projectChain, scopeOf, walkFiles, } from './util.js';
+import { AGENTS_CANDIDATES, GLOBAL_PRESET, IGNORED_DIRS, AgentsError, agentsHome, decodeIdPart, dshHome, encodeIdPart, errorMessage, exists, expandAbsolute, fileRow, findProjectRoot, insideJoinReal, presetRoots, projectChain, scopeOf, walkFiles, } from './util.js';
 /** Deepest walk inside one preset. */
 const PRESET_MAX_DEPTH = 8;
 /** Discover every preset directory in the configured roots. */
@@ -132,10 +132,15 @@ export async function scanSkills(ctx, presetPath) {
     }
     return [...byDirectory.values()].sort((left, right) => left.name.localeCompare(right.name));
 }
+/** Upper bound for the frontmatter read; a huge SKILL.md is not a valid skill. */
+export const SKILL_META_MAX_BYTES = 1024 * 1024;
 /** Read name/description from one SKILL.md frontmatter. */
 async function readSkillMeta(path) {
     let text;
     try {
+        const info = await lstat(path);
+        if (!info.isFile() || info.size > SKILL_META_MAX_BYTES)
+            return { name: '', description: '' };
         text = await readFile(path, 'utf8');
     }
     catch {
@@ -180,9 +185,9 @@ export async function toggleSkill(preset, relPath, enabled) {
     const sourceName = enabled ? 'SKILL.md.disabled' : 'SKILL.md';
     if (name !== sourceName)
         throw new AgentsError('开关状态与文件名不一致', 400);
-    const source = insideJoin(preset.path, normalized);
+    const source = await insideJoinReal(preset.path, normalized);
     const targetRel = enabled ? normalized.slice(0, -'.disabled'.length) : normalized + '.disabled';
-    const target = insideJoin(preset.path, targetRel);
+    const target = await insideJoinReal(preset.path, targetRel);
     const info = await lstat(source);
     if (info.isSymbolicLink() || !info.isFile())
         throw new AgentsError('技能文件不是普通文件', 409);
@@ -264,7 +269,7 @@ export async function resolveFileId(ctx, options, id, cwd) {
     const lower = rel.toLowerCase();
     if ((!lower.endsWith('.md') && !lower.endsWith('.md.disabled')) || rel.includes('..'))
         throw new AgentsError('只允许编辑 .md / .md.disabled 文件', 400);
-    const path = insideJoin(preset.path, rel);
+    const path = await insideJoinReal(preset.path, rel);
     const row = await fileRow(id, rel.split(sep).join('/'), path, preset.id, rel === 'AGENTS.md' ? 'agents' : kindOf(path));
     return { row, path, preset };
 }

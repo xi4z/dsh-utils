@@ -143,6 +143,19 @@ export function isRejectedApprovalResult(result, toolName) {
 }
 /** How long a window-rejected auto-review request may still claim its tool result. */
 const AUTO_REVIEW_SETTLE_TTL_MS = 120_000;
+/** Hard cap so a result that never arrives cannot grow the record without bound. */
+const AUTO_REVIEW_SETTLE_LIMIT = 512;
+/**
+ * Drop expired auto-review settlements.
+ * @param store - call-id keyed settlements.
+ * @param now - wall clock used for the TTL check.
+ */
+function pruneAutoReviewSettles(store, now) {
+    for (const [key, settle] of store) {
+        if (now - settle.at > AUTO_REVIEW_SETTLE_TTL_MS)
+            store.delete(key);
+    }
+}
 /** Compiled glob: `*` matches anything, everything else is literal. */
 export function globToRegExp(pattern) {
     const escaped = pattern
@@ -336,6 +349,13 @@ export function isAutoReviewAsk(reason) {
 export function recordAutoReviewSettle(store, callId, settle) {
     if (callId === undefined || callId === '')
         return;
+    pruneAutoReviewSettles(store, settle.at);
+    while (store.size >= AUTO_REVIEW_SETTLE_LIMIT) {
+        const oldest = store.keys().next().value;
+        if (oldest === undefined)
+            break;
+        store.delete(oldest);
+    }
     store.set(callId, settle);
 }
 /**
@@ -454,8 +474,11 @@ export function apply(ctx, config) {
             if (held === undefined)
                 return false;
             withdrawals.delete(request);
-            held.withdraw.abort(settledElsewhereReason());
+            // Deliver the outside answer BEFORE withdrawing the other prompts: the
+            // Host cancels a forwarded prompt by rejecting it, and an abort-triggered
+            // rejection must not win the race against the answer that caused it.
             held.settle(outcome);
+            held.withdraw.abort(settledElsewhereReason());
             return true;
         },
     };

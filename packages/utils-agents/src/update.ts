@@ -170,6 +170,33 @@ function profileDir(ctx: Context): string | null {
   return typeof dir === 'string' && dir.trim() !== '' ? dir : null
 }
 
+/** How the packaged application wants its package manager invoked (if it says). */
+function profilePackageManager(ctx: Context): { command: string; args: string[]; env: Record<string, string> } {
+  let service: unknown
+  try {
+    service = typeof (ctx as unknown as { get?: (name: string) => unknown }).get === 'function'
+      ? (ctx as unknown as { get: (name: string) => unknown }).get('profileContext')
+      : undefined
+  } catch {
+    service = undefined
+  }
+  const candidate = (service ?? (ctx as unknown as { profileContext?: unknown }).profileContext) as {
+    packageManager?: { command?: unknown; args?: unknown; env?: unknown }
+  } | undefined
+  const manager = candidate?.packageManager
+  const command = typeof manager?.command === 'string' && manager.command.trim() !== '' ? manager.command.trim() : 'pnpm'
+  const args = Array.isArray(manager?.args)
+    ? manager.args.filter((value): value is string => typeof value === 'string')
+    : []
+  const env: Record<string, string> = {}
+  if (manager?.env !== null && typeof manager?.env === 'object' && !Array.isArray(manager.env)) {
+    for (const [key, value] of Object.entries(manager.env)) {
+      if (typeof value === 'string') env[key] = value
+    }
+  }
+  return { command, args, env }
+}
+
 /** The dependency spec this profile installed the bundle from. */
 async function profileSpec(ctx: Context, name: string): Promise<string | null> {
   const dir = profileDir(ctx)
@@ -257,15 +284,19 @@ async function fetchNpmLatest(registry: string, name: string): Promise<string> {
   return await fetchVersion(base + '/' + name.replace('/', '%2F') + '/latest')
 }
 
-/** Run `pnpm add` in the profile; the only place this component writes there. */
-async function runPnpmAdd(command: InstallCommand): Promise<void> {
-  const args = command.exact ? ['add', command.spec, '--save-exact'] : ['add', command.spec]
+/** Run the profile's package manager to add one package. */
+async function runPnpmAdd(ctx: Context, command: InstallCommand): Promise<void> {
+  const manager = profilePackageManager(ctx)
+  const args = [...manager.args, 'add', command.spec]
+  if (command.exact) args.push('--save-exact')
   await new Promise<void>((resolvePromise, reject) => {
-    execFile('pnpm', args, {
+    execFile(manager.command, args, {
       cwd: command.dir,
       timeout: INSTALL_TIMEOUT_MS,
       maxBuffer: 8 * 1024 * 1024,
-      env: { ...process.env, CI: '1' },
+      // A packaged application supplies its bundled runtime via packageManager;
+      // a PATH pnpm is only the fallback.
+      env: { ...process.env, CI: '1', ...manager.env },
     }, (error, _stdout, stderr) => {
       if (error === null) {
         resolvePromise()
@@ -380,7 +411,7 @@ export interface UpdateChecker {
  * @param options - live settings snapshot; registry and auto-install are read per check.
  * @param runner - how an install runs; defaults to `pnpm add` in the profile.
  */
-export function createUpdateChecker(ctx: Context, options: () => Options, runner: InstallRunner = runPnpmAdd): UpdateChecker {
+export function createUpdateChecker(ctx: Context, options: () => Options, runner: InstallRunner = (command) => runPnpmAdd(ctx, command)): UpdateChecker {
   let cached: UpdateStatus | null = null
   let loading: Promise<UpdateStatus> | null = null
   let inFlight: Promise<UpdateStatus> | null = null

@@ -1,0 +1,38 @@
+name: Deprecate
+
+# One-shot maintenance: deprecate a version that is on the registry but broken.
+# Runs only on a throwaway `chore/deprecate-*` branch so it never fires from main.
+on:
+  push:
+    branches: ['chore/deprecate-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deprecate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: Deprecate the broken version
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -eu
+          reason="1.1.0 does not read the Fetch Request headers, so the launch-token sign-in gate never fires; use 1.1.1"
+          for pkg in \
+            @xi4z/dsh-utils \
+            @xi4z/dsh-utils-remote \
+            @xi4z/dsh-utils-ui \
+            @xi4z/dsh-utils-retry \
+            @xi4z/dsh-utils-notify \
+            @xi4z/dsh-utils-utils-agents \
+            @xi4z/dsh-utils-approval-qq \
+            @xi4z/dsh-utils-approval-policy; do
+            echo "deprecate $pkg@1.1.0"
+            npm deprecate "$pkg@1.1.0" "$reason"
+          done

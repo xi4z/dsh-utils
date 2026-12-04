@@ -9,7 +9,7 @@
  * @module dsh-utils/utils-agents/util
  */
 import { randomBytes } from 'node:crypto';
-import { lstat, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 /** Absolute ceiling for one request body. */
@@ -185,6 +185,45 @@ export function insideJoin(root, rel) {
         throw new AgentsError('路径越界', 400);
     return path;
 }
+/**
+ * Resolve `rel` under `root`, then verify that the real path (following any
+ * directory symlinks) still stays inside the real root. `insideJoin` alone is a
+ * lexical check: a symlinked directory inside a preset would otherwise let a
+ * caller read or write Markdown outside the preset.
+ * @param root - preset directory.
+ * @param rel - relative path to resolve.
+ * @returns the original (non-real) absolute path after validation.
+ */
+export async function insideJoinReal(root, rel) {
+    const path = insideJoin(root, rel);
+    const base = resolve(root);
+    let realBase;
+    try {
+        realBase = await realpath(base);
+    }
+    catch {
+        throw new AgentsError('预设目录不存在', 404);
+    }
+    let realPath;
+    try {
+        realPath = await realpath(path);
+    }
+    catch (error) {
+        if (error.code !== 'ENOENT')
+            throw error;
+        let realParent;
+        try {
+            realParent = await realpath(dirname(path));
+        }
+        catch {
+            throw new AgentsError('目标目录不存在', 409);
+        }
+        realPath = join(realParent, basename(path));
+    }
+    if (!isInside(realBase, realPath))
+        throw new AgentsError('路径越界（符号链接）', 400);
+    return path;
+}
 /** Whether a path is strictly inside a directory. */
 export function isInside(parent, child) {
     const rel = relative(parent, child);
@@ -319,11 +358,49 @@ export async function writeTextFile(path, content, baseMtimeMs, maxBytes) {
     const after = await stat(path);
     return { bytes: Buffer.byteLength(content, 'utf8'), mtimeMs: Number.isFinite(after.mtimeMs) ? after.mtimeMs : null };
 }
-/** Parse one buffered JSON request body, with a size cap. */
+/**
+ * Read one JSON request body with a real size cap.
+ *
+ * The carrier allows a buffered route far more than this limit, and
+ * `request.text()` would materialize the whole body before the old check ran.
+ * The stream is read incrementally (and cancelled) so an oversized request is
+ * rejected without buffering it in full.
+ * @param request - incoming fetch request.
+ * @returns the parsed JSON value.
+ */
 export async function readJsonBody(request) {
-    const text = await request.text();
-    if (Buffer.byteLength(text, 'utf8') > BODY_LIMIT_BYTES)
+    const declared = Number(request.headers?.get?.('content-length'));
+    if (Number.isFinite(declared) && declared > BODY_LIMIT_BYTES)
         throw new AgentsError('请求体过大', 413);
+    let text = '';
+    const body = request.body;
+    if (body !== null && body !== undefined && typeof body.getReader === 'function') {
+        const reader = body.getReader();
+        const decoder = new TextDecoder();
+        let total = 0;
+        try {
+            for (;;) {
+                const chunk = await reader.read();
+                if (chunk.done)
+                    break;
+                total += chunk.value.byteLength;
+                if (total > BODY_LIMIT_BYTES) {
+                    await reader.cancel();
+                    throw new AgentsError('请求体过大', 413);
+                }
+                text += decoder.decode(chunk.value, { stream: true });
+            }
+            text += decoder.decode();
+        }
+        finally {
+            reader.releaseLock?.();
+        }
+    }
+    else {
+        text = await request.text();
+        if (Buffer.byteLength(text, 'utf8') > BODY_LIMIT_BYTES)
+            throw new AgentsError('请求体过大', 413);
+    }
     try {
         return JSON.parse(text);
     }

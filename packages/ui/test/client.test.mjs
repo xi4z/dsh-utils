@@ -37,6 +37,13 @@ const React = {
     }
     return [instance.hooks[index], set]
   },
+  useRef(initial) {
+    const instance = currentInstance
+    const index = instance.hookIndex
+    instance.hookIndex += 1
+    if (!(index in instance.hooks)) instance.hooks[index] = { current: initial }
+    return instance.hooks[index]
+  },
   useEffect(effect, deps) {
     const instance = currentInstance
     const index = instance.hookIndex
@@ -233,7 +240,7 @@ const NOTIFY_VALUE = {
   traceFile: '',
 }
 
-function fakeCtx({ served = ['dsh-approval-policy', 'dsh-notify', 'dsh-remote', 'dsh-retry', 'utils-agents'], agentsValue, approvalValue, notifyValue, remoteValue, retryOptions, agentsOptions, approvalOptions, notifyOptions, remoteOptions, skillOptions, panelOptions, workbenchOptions, remote } = {}) {
+function fakeCtx({ served = ['dsh-approval-policy', 'dsh-approval-qq', 'dsh-notify', 'dsh-remote', 'dsh-retry', 'utils-agents'], agentsValue, approvalValue, approvalQqValue, notifyValue, remoteValue, retryOptions, agentsOptions, approvalOptions, approvalQqOptions, notifyOptions, remoteOptions, skillOptions, panelOptions, workbenchOptions, remote } = {}) {
   const agentsForm = fakeForm(agentsValue ?? {
     minDepth: 1,
     maxDepth: 8,
@@ -262,6 +269,23 @@ function fakeCtx({ served = ['dsh-approval-policy', 'dsh-notify', 'dsh-remote', 
     defaultPermissionPreset: 'auto',
     autoReviewContent: true,
   }, approvalOptions)
+  const approvalQqForm = fakeForm(approvalQqValue ?? {
+    enabled: false,
+    relayUrl: '',
+    sharedKey: '',
+    deviceLabel: '',
+    sendDelayMs: 1200,
+    pollWaitSeconds: 25,
+    timeoutMs: 10000,
+    includeSubagents: true,
+    dryRun: false,
+    allowReceipt: '',
+    denyReceipt: '',
+    translateEnglish: true,
+    translateTimeoutMs: 4000,
+    translateProvider: '',
+    translateModel: '',
+  }, approvalQqOptions)
   const notifyForm = fakeForm(notifyValue === undefined ? { ...NOTIFY_VALUE } : notifyValue, notifyOptions)
   const remoteForm = fakeForm(remoteValue ?? {
     enabled: false,
@@ -292,6 +316,7 @@ function fakeCtx({ served = ['dsh-approval-policy', 'dsh-notify', 'dsh-remote', 
     configForms: {
       get: (namespace) => {
         if (namespace === 'utils-agents') return agentsForm
+        if (namespace === 'dsh-approval-qq') return approvalQqForm
         if (namespace === 'dsh-notify') return notifyForm
         if (namespace === 'dsh-remote') return remoteForm
         if (namespace === 'dsh-retry') return retryForm
@@ -326,7 +351,7 @@ function fakeCtx({ served = ['dsh-approval-policy', 'dsh-notify', 'dsh-remote', 
     },
   }
   // The former skills / skill-panel / utils-agents forms are one namespace now.
-  return { ctx, agentsForm, skillForm: agentsForm, panelForm: agentsForm, workbenchForm: agentsForm, approvalForm, notifyForm, remoteForm, retryForm, registrations, tabTypes, effects }
+  return { ctx, agentsForm, skillForm: agentsForm, panelForm: agentsForm, workbenchForm: agentsForm, approvalForm, approvalQqForm, notifyForm, remoteForm, retryForm, registrations, tabTypes, effects }
 }
 /** Load the browser half and mount it against the fake host. */
 async function mountClient(options) {
@@ -368,11 +393,37 @@ test('the client half registers one configuration page per mounted row', async (
     .sort()
   assert.deepEqual(keys, [
     'plugins.row.config:@xi4z/dsh-utils#dsh-approval-policy',
+    'plugins.row.config:@xi4z/dsh-utils#dsh-approval-qq',
     'plugins.row.config:@xi4z/dsh-utils#dsh-notify',
     'plugins.row.config:@xi4z/dsh-utils#dsh-remote',
     'plugins.row.config:@xi4z/dsh-utils#dsh-retry',
     'plugins.row.config:@xi4z/dsh-utils#utils-agents',
   ])
+})
+
+test('QQ approval page: relay settings and the write-only shared key are editable', async () => {
+  const remote = {
+    settings: {
+      describe: async () => ({
+        ok: true,
+        value: { namespaces: [{ ns: 'dsh-approval-qq', secrets: [{ path: ['sharedKey'], set: false }] }] },
+      }),
+    },
+  }
+  const { registrations, approvalQqForm } = await mountClient({ served: ['dsh-approval-qq'], remote })
+  const page = registrations.find(({ options }) => options.key === '@xi4z/dsh-utils#dsh-approval-qq').component
+  assert.ok(page, 'the QQ approval page is registered')
+
+  let tree = render(createElement(page, {}))
+  tree = await settle(page, {})
+  assert.match(textOf(tree), /QQ 审批卡片/)
+  assert.equal(fieldControl(tree, 'relay 审批地址').props.value, '')
+  assert.match(textOf(tree), /当前未设置密钥/)
+
+  fieldControl(tree, 'relay 审批地址').props.onChange({ target: { value: 'https://relay.test/_qq/approval' } })
+  tree = render(createElement(page, {}))
+  await clickSave(tree)
+  assert.deepEqual(approvalQqForm.calls[0].ops, [{ op: 'set', path: ['relayUrl'], value: 'https://relay.test/_qq/approval' }])
 })
 
 test('remote page: fixed listen port, public URL and the tunnel switches are editable', async () => {
@@ -522,6 +573,28 @@ test('approval page: origins are a checkbox set stored in canonical order', asyn
     { op: 'set', path: ['windowSeconds'], value: 0 },
     { op: 'set', path: ['defaultOutcome'], value: 'unavailable' },
   ])
+})
+
+test('approval page: interactive is rendered and a non-canonical order is not rewritten', async () => {
+  const { registrations, approvalForm } = await mountClient({
+    approvalValue: {
+      origins: ['interactive', 'scheduled'],
+      sessions: [],
+      windowSeconds: 300,
+      defaultOutcome: 'rejected',
+      defaultPermissionPreset: '',
+      autoReviewContent: true,
+    },
+  })
+  const page = registrations.find(({ options }) => options.key === '@xi4z/dsh-utils#dsh-approval-policy').component
+
+  let tree = render(createElement(page, {}))
+  assert.equal(checkbox(tree, '人工会话（interactive）').props.checked, true, 'the stored interactive source is visible')
+  fieldControl(tree, '应答窗口（秒）').props.onChange({ target: { value: '120' } })
+  tree = render(createElement(page, {}))
+  await clickSave(tree)
+
+  assert.deepEqual(approvalForm.calls[0].ops, [{ op: 'set', path: ['windowSeconds'], value: 120 }])
 })
 
 test('approval page: the schema bounds are enforced before the Host sees the write', async () => {
@@ -1386,6 +1459,8 @@ test('utils panel: edits and saves the selected Markdown file', async () => {
     const write = requested.find((entry) => entry.path.endsWith('/file') && entry.method === 'POST')
     assert.ok(write, 'a file write was sent')
     assert.equal(write.body.content, '# preset agents\n')
+    // The Host resolves the project chain from the URL; the query must carry it.
+    assert.match(write.url, /sessionId=sess-1/)
     assert.match(textOf(next), /已保存/)
   } finally {
     clearPanelGlobals()
@@ -1488,12 +1563,24 @@ test('utils panel: saves the panel-wide Deploy Key and reports it', async () => 
   }
 })
 
-test('utils panel: 404 explains that the utils-agents row is not mounted', async () => {
-  const { tree } = await mountWorkbench({ handler: () => jsonResponse({ error: 'not found' }, 404) })
+test('utils panel: a bare 404 explains that the utils-agents row is not mounted', async () => {
+  const { tree } = await mountWorkbench({
+    handler: () => ({ ok: false, status: 404, json: async () => { throw new Error('no body') } }),
+  })
   try {
     assert.match(textOf(tree), /HTTP 404/)
     assert.match(textOf(tree), /utils-agents/)
     assert.match(textOf(tree), /重启 dsh web/)
+  } finally {
+    clearPanelGlobals()
+  }
+})
+
+test('utils panel: a 404 with a reason shows the reason instead of the mount hint', async () => {
+  const { tree } = await mountWorkbench({ handler: () => jsonResponse({ error: '未知的全局文件 id' }, 404) })
+  try {
+    assert.match(textOf(tree), /未知的全局文件 id/)
+    assert.doesNotMatch(textOf(tree), /重启 dsh web/)
   } finally {
     clearPanelGlobals()
   }

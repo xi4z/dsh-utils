@@ -353,11 +353,21 @@ test('config: invalid values fail fast, unknown keys warn, extra roots resolve',
     return { ctx, error: undefined }
   }
 
-  assert.match(createWith({ minDepth: 0 }).error.message, /minDepth must be an integer >= 1/)
-  assert.match(createWith({ maxDepth: 1, minDepth: 4 }).error.message, /maxDepth must be an integer >= 4/)
-  assert.match(createWith({ watch: 'yes' }).error.message, /watch must be a boolean/)
-  assert.match(createWith({ extraRoots: [''] }).error.message, /extraRoots must be an array of non-empty strings/)
-  assert.match(createWith({ debounceMs: -1 }).error.message, /debounceMs must be a non-negative integer/)
+  // Invalid values no longer abort activation: the provider logs and falls back
+  // to defaults, so one bad saved field cannot take the whole row down.
+  for (const [config, pattern] of [
+    [{ minDepth: 0 }, /minDepth must be an integer >= 1/],
+    [{ watch: 'yes' }, /watch must be a boolean/],
+    [{ extraRoots: [''] }, /extraRoots must be an array of non-empty strings/],
+    [{ debounceMs: -1 }, /debounceMs must be a non-negative integer/],
+  ]) {
+    const { ctx, error } = createWith(config)
+    assert.equal(error, undefined, JSON.stringify(config))
+    assert.ok(ctx.warnings.some((warning) => pattern.test(warning)), JSON.stringify(config) + ': ' + JSON.stringify(ctx.warnings))
+  }
+
+  // maxDepth < minDepth is clamped instead of thrown.
+  assert.equal(createWith({ maxDepth: 1, minDepth: 4 }).error, undefined)
 
   const { ctx, error } = createWith({ mystery: true })
   assert.equal(error, undefined)

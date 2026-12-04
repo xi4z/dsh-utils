@@ -133,8 +133,20 @@ function clip(value, limit) {
         return undefined;
     return trimmed.length <= limit ? trimmed : trimmed.slice(0, limit - 1) + '…';
 }
-/** Triple-backtick fence, built from char codes so this module stays quote-safe. */
-const FENCE = String.fromCharCode(96).repeat(3);
+/** Backtick character, built from its code point so this module stays quote-safe. */
+const TICK = String.fromCharCode(96);
+/**
+ * A fence longer than any backtick run in the text, so a command containing
+ * ``` cannot close the card's code block early and inject markdown.
+ * @param text - the block content.
+ * @returns a fence of at least three backticks.
+ */
+function fenceFor(text) {
+    let longest = 0;
+    for (const match of text.matchAll(/`+/gu))
+        longest = Math.max(longest, match[0].length);
+    return TICK.repeat(Math.max(3, longest + 1));
+}
 /** Render the markdown body of an approval card (the relay adds the keyboard). */
 export function renderApprovalCard(input) {
     const shortId = String(input.sessionId).replace(/^session-/, '').slice(0, 8);
@@ -148,10 +160,11 @@ export function renderApprovalCard(input) {
     lines.push('工具: ' + input.toolName);
     const command = clip(input.command, 500);
     if (command) {
+        const fence = fenceFor(command);
         lines.push('');
-        lines.push(FENCE);
+        lines.push(fence);
         lines.push(command);
-        lines.push(FENCE);
+        lines.push(fence);
     }
     const reason = clip(input.reason, 200);
     if (reason) {
@@ -172,7 +185,19 @@ export function renderApprovalCard(input) {
 export function commandOf(request) {
     if (request.callId === undefined)
         return undefined;
-    const events = request.agent?.session?.events;
+    const session = request.agent?.session;
+    // The live Host Session exposes `snapshotEvents()`; `events` only existed on
+    // older lines, so reading it alone silently dropped the command preview.
+    let events;
+    try {
+        const snapshot = session?.snapshotEvents?.();
+        if (Array.isArray(snapshot))
+            events = snapshot;
+    }
+    catch {
+        events = undefined;
+    }
+    events ??= session?.events;
     if (!events)
         return undefined;
     for (let index = events.length - 1; index >= 0; index -= 1) {
@@ -341,7 +366,18 @@ export function createAnswerer(deps) {
             downstreamSettled = true;
             return outcome;
         });
+        // The request was withdrawn (gate deadline or another surface answered) or
+        // the turn was cancelled before the debounce elapsed: no card is useful.
+        const withoutCard = () => {
+            if (gateWithdrawal(request.signal) !== undefined) {
+                return downstream.catch(() => 'cancelled');
+            }
+            void downstream.catch(() => { });
+            return Promise.resolve('cancelled');
+        };
         await sleep(cfg.sendDelayMs);
+        if (request.signal?.aborted)
+            return withoutCard();
         if (downstreamSettled)
             return downstream;
         const remainingBefore = gated ? windowMs - (now() - startedAt) : undefined;
@@ -358,6 +394,8 @@ export function createAnswerer(deps) {
             if (translated !== undefined)
                 reason = translated;
         }
+        if (request.signal?.aborted)
+            return withoutCard();
         const remainingMs = gated ? windowMs - (now() - startedAt) : undefined;
         if (remainingMs !== undefined && remainingMs <= 0)
             return downstream;

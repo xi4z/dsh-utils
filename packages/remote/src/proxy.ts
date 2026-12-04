@@ -92,6 +92,9 @@ export const STATUS_PATH = '/_dsh_utils_remote/status'
 /** One bootstrap window per peer, in milliseconds. */
 const BOOTSTRAP_WINDOW_MS = 60_000
 
+/** Largest HTML document this proxy buffers to inject the embed selector. */
+const MAX_INJECT_BYTES = 8 * 1024 * 1024
+
 const HOP_BY_HOP = new Set([
   'connection',
   'keep-alive',
@@ -202,13 +205,17 @@ export function rebaseUrl(value: string, base: string): string {
  * redirect never sends the browser to its own machine.
  * @param location - upstream header value.
  * @param upstreamBase - upstream origin such as `http://127.0.0.1:3080`.
- * @param publicOrigin - public origin to substitute.
+ * @param publicBase - public root (origin plus optional mount path) to substitute.
  * @returns the header value to send downstream.
  */
-export function rewriteLocation(location: string, upstreamBase: string, publicOrigin: string): string {
-  if (publicOrigin === '') return location
-  if (location === upstreamBase) return publicOrigin
-  if (location.startsWith(`${upstreamBase}/`)) return `${publicOrigin}${location.slice(upstreamBase.length)}`
+export function rewriteLocation(location: string, upstreamBase: string, publicBase: string): string {
+  if (publicBase === '') return location
+  // The configured root may carry a mount path (`https://host/dsh/`), which the
+  // upstream Location does not know about; map the loopback prefix onto it.
+  const root = publicBase.replace(/\/+$/u, '')
+  if (root === '') return location
+  if (location === upstreamBase) return `${root}/`
+  if (location.startsWith(`${upstreamBase}/`)) return `${root}${location.slice(upstreamBase.length)}`
   return location
 }
 
@@ -412,7 +419,7 @@ export function createProxy(options: ProxyOptions): ProxyHandle {
       echoCookies(upstreamResponse.headers, peer)
       const headers = responseHeaders(upstreamResponse.headers)
       if (typeof upstreamResponse.headers.location === 'string') {
-        headers.location = rewriteLocation(upstreamResponse.headers.location, upstreamBase, target?.origin ?? '')
+        headers.location = rewriteLocation(upstreamResponse.headers.location, upstreamBase, target?.href ?? '')
       }
       const bootstrap = shouldBootstrap({
         method: request.method,
@@ -433,9 +440,51 @@ export function createProxy(options: ProxyOptions): ProxyHandle {
         return
       }
       if (view !== undefined && String(upstreamResponse.headers['content-type'] ?? '').startsWith('text/html')) {
+        // Injecting needs the decoded document in memory. A declared oversized
+        // page is relayed untouched; a chunked page that grows past the budget
+        // switches to streaming with what was buffered so far.
+        const declared = Number(upstreamResponse.headers['content-length'])
+        if (Number.isFinite(declared) && declared > MAX_INJECT_BYTES) {
+          options.logger.warn(`dsh-remote: ${declared}-byte HTML document exceeds the injection budget; relaying it untouched`)
+          stats.proxied += 1
+          response.writeHead(upstreamResponse.statusCode ?? 200, upstreamResponse.statusMessage, headers)
+          upstreamResponse.pipe(response)
+          return
+        }
         const chunks: Buffer[] = []
-        upstreamResponse.on('data', (chunk: Buffer) => chunks.push(chunk))
+        let total = 0
+        let streaming = false
+        const startStreaming = (): void => {
+          if (streaming) return
+          streaming = true
+          stats.proxied += 1
+          // The body is unmodified here, so the upstream framing headers stay valid.
+          response.writeHead(upstreamResponse.statusCode ?? 200, upstreamResponse.statusMessage, headers)
+          for (const chunk of chunks) response.write(chunk)
+          chunks.length = 0
+          upstreamResponse.pipe(response)
+        }
+        upstreamResponse.on('data', (chunk: Buffer) => {
+          if (streaming) return
+          total += chunk.length
+          if (total > MAX_INJECT_BYTES) {
+            options.logger.warn('dsh-remote: HTML document exceeds the injection budget; relaying it untouched')
+            startStreaming()
+            return
+          }
+          chunks.push(chunk)
+        })
+        upstreamResponse.on('error', (error) => {
+          options.logger.warn(`dsh-remote: upstream HTML error: ${String(error)}`)
+          if (!response.headersSent) {
+            response.writeHead(502, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+            response.end('dsh-remote: upstream unavailable\n')
+          } else {
+            response.destroy()
+          }
+        })
         upstreamResponse.on('end', () => {
+          if (streaming) return
           const html = Buffer.concat(chunks).toString('utf8')
           const injected = view.embed
             ? injectEmbed(html, view.session)

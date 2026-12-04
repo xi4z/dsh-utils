@@ -19,11 +19,22 @@ window.__ModuleLoader__.load({
     async function refresh() {
       if (loading) return;
       loading = true; notify();
-      try { const r = await fetch('/api/unified/sessions'); data = await r.json(); }
-      catch (e) { data = { rows: [], errors: [String(e.message)] }; }
-      loading = false; notify();
-      rebuildFakes();
-      republish();
+      try {
+        const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+          ? AbortSignal.timeout(15000) : undefined
+        const r = await fetch('/api/unified/sessions', signal === undefined ? {} : { signal })
+        if (!r.ok) throw new Error('HTTP ' + r.status)
+        const body = await r.json()
+        data = body !== null && typeof body === 'object' ? body : { rows: [], errors: [] }
+      } catch (e) {
+        // Keep the last good rows so a transient 401/timeout does not look like
+        // "there are no devices"; surface the reason instead.
+        data = { rows: data.rows || [], errors: [String((e && e.message) || e)] }
+      } finally {
+        loading = false; notify();
+        rebuildFakes();
+        republish();
+      }
     }
     // --- fake Sessions injected into the native Workspace tree -------------
     const fakes = new Map()
@@ -74,6 +85,7 @@ window.__ModuleLoader__.load({
         })
       }
     }
+    let restoreFakes = null
     function installFakes(ctx) {
       if (injected) return
       injected = true
@@ -104,14 +116,24 @@ window.__ModuleLoader__.load({
         return workspacesCache
       }
       const ui = ctx.uiWorkspace
+      let originalOpenSession = null
       if (ui && ui.__unifiedPatched !== true) {
-        const original = ui.openSession.bind(ui)
+        originalOpenSession = ui.openSession.bind(ui)
         ui.openSession = target => {
           const id = typeof target === 'string' ? target : String(target)
           if (fakes.has(id)) { openFake(id); return }
-          return original(target)
+          return originalOpenSession(target)
         }
         ui.__unifiedPatched = true
+      }
+      restoreFakes = () => {
+        sessions.list.getSnapshot = sessionsGet
+        workspaces.list.getSnapshot = workspacesGet
+        if (ui && originalOpenSession !== null && ui.__unifiedPatched === true) {
+          ui.openSession = originalOpenSession
+          delete ui.__unifiedPatched
+        }
+        sessionsCache = sessionsBase = workspacesCache = workspacesBase = null
       }
     }
     function republish() {
@@ -159,6 +181,21 @@ window.__ModuleLoader__.load({
     function caret(open) { return h('span', { style: { width: 12, opacity: .7, flex: 'none' } }, open ? '▾' : '▸'); }
 
     function isLocalRow(row) { return row.local === true || row.host === 'local' }
+    /** Build the embed URL without string-concatenating a possibly pathed/queried base. */
+    function embedUrl(web, id) {
+      const session = String(id).replace(/^session-/, '')
+      try {
+        const url = new URL(String(web))
+        url.pathname = url.pathname.replace(/\/?$/, '/')
+        url.search = ''
+        url.hash = ''
+        url.searchParams.set('embed', '1')
+        url.searchParams.set('session', session)
+        return url.toString()
+      } catch {
+        return String(web).replace(/\/+$/, '') + '/?embed=1&session=' + encodeURIComponent(session)
+      }
+    }
     function openSession(row) {
       if (isLocalRow(row)) {
         try { hostCtx.uiWorkspace.openSession(row.id); open = false; notify(); }
@@ -167,9 +204,8 @@ window.__ModuleLoader__.load({
       }
       const web = row.web;
       if (!web) { console.warn('unified-panel: no web.url for ' + row.host); return; }
-      const base = String(web).replace(/\/$/, '');
       remoteView = {
-        url: base + '/?embed=1&session=' + encodeURIComponent(String(row.id).replace(/^session-/, '')),
+        url: embedUrl(web, row.id),
         title: row.title || '(无标题)',
         host: row.host || '?',
         project: row.project || '~',
@@ -248,15 +284,14 @@ window.__ModuleLoader__.load({
           h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, rv.title),
           h('span', { style: { flex: 1 } }),
           h('button', { onClick: () => { const f = document.querySelector('iframe[title="remote-session"]'); if (f) f.src = f.src; }, style: { fontSize: 11 } }, '重载')),
-        h('iframe', { title: 'remote-session', src: rv.url, style: { flex: 1, border: 0, width: '100%', minHeight: 0, background: '#fff' }, allow: 'clipboard-read; clipboard-write' }));
+        h('iframe', { title: 'remote-session', src: rv.url, style: { flex: 1, border: 0, width: '100%', minHeight: 0, background: '#fff' }, allow: 'clipboard-write' }));
     }
 
     function openFake(id) {
       for (const row of data.rows || []) {
         if (row.fakeId === id) {
           if (!row.web) { console.warn('unified-panel: fake session without web.url', row.host, row.id); return }
-          const base = String(row.web).replace(/\/$/, '')
-          remoteView = { url: base + '/?embed=1&session=' + encodeURIComponent(String(row.id).replace(/^session-/, '')), title: row.title || '(无标题)', host: row.host || '?', project: row.project || '~' }
+          remoteView = { url: embedUrl(row.web, row.id), title: row.title || '(无标题)', host: row.host || '?', project: row.project || '~' }
           try { hostCtx.layout.selectPanel('unified-remote') } catch (e) { console.error('unified-panel: selectPanel failed', e) }
           notify()
           return
@@ -264,23 +299,40 @@ window.__ModuleLoader__.load({
       }
     }
     function installClickGuard() {
-      if (window.__unifiedClickGuard) return
-      window.__unifiedClickGuard = true
-      document.addEventListener('click', event => {
+      if (window.__unifiedClickGuard) return () => {}
+      const handler = event => {
         const row = event.target && event.target.closest ? event.target.closest('[data-row-key^="session:"]') : null
         if (!row) return
         const id = String(row.getAttribute('data-row-key')).slice('session:'.length)
         if (!fakes.has(id)) return
         event.preventDefault(); event.stopPropagation()
         openFake(id)
-      }, true)
+      }
+      window.__unifiedClickGuard = true
+      document.addEventListener('click', handler, true)
+      return () => {
+        document.removeEventListener('click', handler, true)
+        delete window.__unifiedClickGuard
+      }
     }
     function apply(ctx) {
       hostCtx = ctx;
       installFakes(ctx);
-      installClickGuard();
-      setTimeout(() => { refresh() }, 0);
-      setInterval(() => { if (!document.hidden) refresh() }, 120000);
+      ctx.effect(() => {
+        const disposeGuard = installClickGuard();
+        const timer = setInterval(() => { if (!document.hidden) refresh() }, 120000);
+        const initial = setTimeout(() => { refresh() }, 0);
+        return () => {
+          clearInterval(timer);
+          clearTimeout(initial);
+          disposeGuard();
+        };
+      });
+      ctx.effect(() => () => {
+        if (typeof restoreFakes === 'function') restoreFakes();
+        restoreFakes = null;
+        injected = false;
+      });
       ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'unified-remote' }, RemotePanel));
     }
     exports.apply = apply;

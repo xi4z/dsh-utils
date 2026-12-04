@@ -210,9 +210,7 @@ export interface AutoPresetSyncPayload extends SharedSyncPayload {
 export async function autoSyncSharedPresets(ctx: Context, options: Options): Promise<AutoPresetSyncPayload> {
   const manifest = await readManifest()
   const view = await sharedPresetView(ctx, options, null)
-  const repoRoots = view.sources
-    .filter((source) => source.kind === 'global-repo' && source.exists)
-    .map((source) => source.path)
+  const repoRoots = await readableSharedRoots(view.sources)
   const carried = new Set<string>()
   for (const source of view.sources) {
     if (source.kind !== 'global-repo' || !source.exists) continue
@@ -223,12 +221,19 @@ export async function autoSyncSharedPresets(ctx: Context, options: Options): Pro
   const localRoot = join(dshHome(), '.agent-presets')
   for (const [id, entry] of Object.entries(manifest.presets)) {
     if (carried.has(id) || options.builtinPresets.includes(id) || RESERVED_IDS.has(id)) continue
-    if (entry.source === '' || !repoRoots.some((root) => entry.source === root || isInside(root, entry.source))) continue
-    delete manifest.presets[id]
+    if (sharedPresetId(id) === null) continue
+    if (entry.source === '' || ![...repoRoots].some((root) => entry.source === root || isInside(root, entry.source))) continue
     const target = join(localRoot, id)
-    if (!(await directoryOf(target))) continue
+    if (!(await directoryOf(target))) {
+      // Nothing on disk to remove; forget the ownership record.
+      delete manifest.presets[id]
+      continue
+    }
     try {
       await rm(target, { recursive: true, force: true })
+      // Only forget ownership after the removal succeeded, so a failed rm can
+      // be retried on the next pass instead of leaving an orphaned directory.
+      delete manifest.presets[id]
       removed.push(id)
     } catch (error) {
       ctx.logger.warn('utils-agents: cannot remove preset ' + id + ' dropped by the repository: ' + errorMessage(error))
@@ -298,6 +303,36 @@ export function sharedPresetId(name: string): string | null {
   if (name.startsWith('.') || RESERVED_IDS.has(name)) return null
   if (name.includes('/') || name.includes('\\') || name.includes(String.fromCharCode(0))) return null
   return name
+}
+
+/**
+ * Repository roots whose preset layout could actually be read this pass.
+ *
+ * A checkout that exists but whose `.dsh` directory is missing, renamed or
+ * unreadable is NOT proof that its presets were deleted; pruning must only
+ * consider roots that produced a readable layout.
+ * @param sources - discovered shared sources.
+ * @returns the readable checkout roots.
+ */
+async function readableSharedRoots(sources: readonly SharedSourceView[]): Promise<Set<string>> {
+  const roots = new Set<string>()
+  for (const source of sources) {
+    if (source.kind !== 'global-repo' || !source.exists) continue
+    let any = false
+    let readable = true
+    for (const layout of await sharedLayouts(source.path)) {
+      any = true
+      try {
+        await readdir(layout)
+      } catch {
+        // One unreadable layout means this root cannot prove a deletion.
+        readable = false
+        break
+      }
+    }
+    if (any && readable) roots.add(source.path)
+  }
+  return roots
 }
 
 /** Candidate directories inside one scanned repository. */

@@ -128,25 +128,11 @@ function read<T>(value: MaybeRef<T> | undefined, fallback: T): T {
   return value as T
 }
 
-/** Sliding one-minute budget for redirects this process has sent. */
-function createBudget(limit: number): { admit(now: number): boolean } {
-  const window = 60_000
-  let stamps: number[] = []
-  return {
-    admit(now: number): boolean {
-      stamps = stamps.filter((stamp) => now - stamp < window)
-      if (stamps.length >= limit) return false
-      stamps.push(now)
-      return true
-    },
-  }
-}
-
 /**
  * Install the direct-port sign-in on the Host's auth owner.
  * @param ctx - the row's context; used for logging and the restore effect.
  * @param connection - the Host Connection service, when present.
- * @param config - the two sign-in fields; volatile references are snapshotted here.
+ * @param config - the sign-in fields; volatile references are read per request.
  * @returns whether the wrapper is installed.
  */
 export function installSignIn(
@@ -155,11 +141,6 @@ export function installSignIn(
   config: SignInConfig = {},
 ): boolean {
   const logger = ctx.logger
-  if (read(config.autoSignIn, SIGN_IN_DEFAULTS.autoSignIn) !== true) {
-    logger.info('dsh-remote: autoSignIn is off; the printed ?token= URL is required for the direct port')
-    return false
-  }
-
   const auth = connection?.browserAuth
   const prototype = auth === undefined ? undefined : Object.getPrototypeOf(auth) as Partial<BrowserAuthLike> & {
     [PATCHED]?: true
@@ -180,9 +161,19 @@ export function installSignIn(
   if (prototype[PATCHED] === true) return true
 
   const original = prototype.authorizeIndex
-  const budget = createBudget(read(config.signInMaxPerMinute, SIGN_IN_DEFAULTS.signInMaxPerMinute))
+  // The budget is process-wide and the limit is re-read on every request, so a
+  // settings save applies without a restart (and turning autoSignIn off stops
+  // the redirects immediately while the patch stays installed).
+  const window = 60_000
+  let stamps: number[] = []
   let budgetWarned = false
   let refusedWarned = false
+  const admit = (now: number, limit: number): boolean => {
+    stamps = stamps.filter((stamp) => now - stamp < window)
+    if (stamps.length >= limit) return false
+    stamps.push(now)
+    return true
+  }
 
   prototype.authorizeIndex = function authorizeIndex(
     this: BrowserAuthLike,
@@ -190,6 +181,9 @@ export function installSignIn(
     response: IndexResponseLike,
     secure = false,
   ): boolean {
+    if (read(config.autoSignIn, SIGN_IN_DEFAULTS.autoSignIn) !== true) {
+      return original.call(this, request, response, secure)
+    }
     const indexRequest = request.method === 'GET' || request.method === 'HEAD'
     if (indexRequest && !this.isAuthenticated(request, secure)) {
       const url = new URL(request.url ?? '/', 'http://dsh.invalid')
@@ -207,7 +201,8 @@ export function installSignIn(
           }
           return original.call(this, request, response, secure)
         }
-        if (!budget.admit(Date.now())) {
+        const limit = Math.max(1, Math.floor(read(config.signInMaxPerMinute, SIGN_IN_DEFAULTS.signInMaxPerMinute)))
+        if (!admit(Date.now(), limit)) {
           if (!budgetWarned) {
             budgetWarned = true
             logger.warn(
@@ -237,8 +232,8 @@ export function installSignIn(
   }, 'dsh-remote: direct-port sign-in')
 
   logger.info(
-    'dsh-remote: direct-port sign-in on — a cookie-less index request is answered with the Host\'s own '
-    + `launch-token URL (budget ${read(config.signInMaxPerMinute, SIGN_IN_DEFAULTS.signInMaxPerMinute)}/min)`,
+    'dsh-remote: direct-port sign-in installed — a cookie-less index request is answered with the Host\'s own '
+    + `launch-token URL while autoSignIn is on (settings are read per request; budget ${read(config.signInMaxPerMinute, SIGN_IN_DEFAULTS.signInMaxPerMinute)}/min)`,
   )
   return true
 }

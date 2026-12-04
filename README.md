@@ -256,7 +256,7 @@ Deploy Key 按预设保存到 `$DSH_HOME/storages/dsh-utils-agents/<preset>.key`
 
 扫描来源：当前选中预设同步出来的技能仓库 checkout（`<preset>/skills/<targetSubdir>`）、共享技能仓库的 checkout（`$DSH_HOME/utils/utils.json` 的 `skillRepositories[0].targetDir`，默认 `$DSH_HOME/skills/utils-skill`）、`$DSH_HOME/skills` 及其带 `.dsh` 的一级子目录，以及配置项 `presetSourceDirs` 里列出的额外仓库，按真实路径去重。仓库本身不会被修改。
 
-共享技能仓库在面板里直接配置：仓库地址、分支、检出目录、可选密钥路径、Deploy Key 私钥；点「拉取」做 clone 或 `fetch` + `merge --ff-only`（浅克隆先 `--unshallow`，子模块可选），完成后 `.dsh/preset` 自动出现在下面的来源列表。检出目录就是**仓库根目录**，可以是任意绝对路径（如 `~/core/projects/skills`、`~/.dsh/skills-src/skills`），不必叫 `.dsh`，也不需要指向 `~/.dsh`；预设固定从 `<检出目录>/.dsh/preset` 读取。
+共享技能仓库在面板里直接配置：仓库地址、分支、检出目录、可选密钥路径、Deploy Key 私钥；点「拉取」做 clone 或 `fetch` + `merge --ff-only`（浅克隆先 `--unshallow`，子模块可选），完成后 `.dsh/preset` 自动出现在下面的来源列表。检出目录就是**仓库根目录**，可以是普通项目目录（如 `~/core/projects/skills`、`~/.dsh/skills-src/skills`），不必叫 `.dsh`，也不需要指向 `~/.dsh`；预设固定从 `<检出目录>/.dsh/preset` 读取。为避免误写或把整个 home 当成技能根递归扫描，`/`、`/etc` 这类文件系统根的直接子目录、用户主目录本身和 `$DSH_HOME` 本身/上级目录会被拒绝。
 
 存储：
 
@@ -537,7 +537,7 @@ agent/status   →  running → idle 的边沿 = 整个任务结束
         tokenEnv: DSH_GOTIFY_TOKEN
 ```
 
-`targets[]` 也支持 `urlEnv` / `tokenEnv`：直接写变量名，优先于字面量字段。对象级的环境覆盖仍可用 `DSH_QQ_NOTIFY_GOTIFY_URL`、`DSH_QQ_NOTIFY_TARGETS` 等；`DSH_QQ_NOTIFY_GOTIFY_TOKEN` 已移除——`gotifyToken` 只认显式字面量。`targets[].token` 位于 JSON 数组内，无法标记 secret，需要保密时用 `tokenEnv`。
+`targets[]` 也支持 `urlEnv` / `tokenEnv`：直接写变量名，优先于字面量字段。对象级的环境覆盖仍可用 `DSH_QQ_NOTIFY_GOTIFY_URL`、`DSH_QQ_NOTIFY_TARGETS` 等；`DSH_QQ_NOTIFY_GOTIFY_TOKEN` 已移除——`gotifyToken` 只认显式字面量。`targets[].token` 位于 JSON 数组内，无法标记 secret，需要保密时用 `tokenEnv`；`gotifyHeaders` 里的 `Authorization` 等头同样会以明文出现在配置页，别把长期凭证放在这里。
 
 ### 多设备：都能发，也能分清是谁
 
@@ -705,10 +705,10 @@ DSH Web 有三道门，任意一道都会把远端挡在外面：
 | `strategy` | `auto` | `auto` / `preserve-desktop-ui` / `passthrough` |
 | `autoBootstrap` | `true` | 首页 401 时是否 302 到宿主签发的 token 地址 |
 | `autoSignIn` | `true` | 直接访问宿主端口时的自动登录：没有 cookie 就用宿主自己的 launch token 换 cookie；与 `enabled` 无关 |
-| `signInMaxPerMinute` | `30` | 直接端口自动登录的跳转预算，防止浏览器拒收 cookie 时来回跳 |
+| `signInMaxPerMinute` | `30` | 直接端口自动登录的跳转预算（进程级，不是按来源），防止浏览器拒收 cookie 时来回跳 |
 | `allowRemoteListen` | `false` | 允许非回环监听；只在隧道拨不到回环时才打开 |
 | `bootstrapMaxPerMinute` | `6` | 每个来源每分钟的跳转预算，防止 cookie 被拒时来回跳 |
-| `logAuthCookie` | `true` | 把宿主刚签发的 `dsh-auth-*` cookie 回显到宿主日志 |
+| `logAuthCookie` | `false` | 把宿主刚签发的 `dsh-auth-*` cookie 回显到宿主日志；默认关闭（那是一枚可用的会话凭据） |
 
 全部字段都是 volatile：DSH 的设置文档只把 volatile 字段暴露给配置页，非 volatile 字段在页面上读不到值、保存还会被宿主拒绝，所以这一行没有「只读字段」。`publicUrl`、`strategy`、`autoBootstrap`、`bootstrapMaxPerMinute`、`autoSignIn`、`signInMaxPerMinute`、`logAuthCookie` 保存即生效；`enabled`、`listenHost`、`listenPort`、`allowRemoteListen` 在激活时读取，保存后会写进 profile 的 `cordis.patch.yml`，重启宿主才生效。
 
@@ -810,13 +810,13 @@ location / {
 - 状态路由 `/_dsh_utils_remote/status` 只对回环来源开放，返回判定结果、上游地址与计数，不含 token。
 - 自举只在请求的 `Host` 等于 `publicUrl` 的 authority 时发生：直连隧道端口（`http://<ip>:6040/`）拿到的是宿主的 `401`，不会拿到 `?token=`。
 - 走隧道进来的请求会被代理标上 `x-dsh-forwarded-host`（客户端自带的 `x-dsh-*` 一律剥掉），宿主半侧的 `autoSignIn` 只对与 `publicUrl` 一致的 authority 签发 303。注意 TCP 隧道下这些头仍可被构造，**它只降低误开放的后果，不能替代把端口关掉**。
-- `logAuthCookie` 打开时，宿主日志会出现 `dsh-remote: auth cookie minted for <ip>: dsh-auth-…=…`。这行里就是**一枚可用的 30 天会话凭据**：它不离开本机，但任何能读日志的人（含发给 agent 的日志、备份、工单附件）都能拿它登录。不需要排障时建议关掉。
+- `logAuthCookie` 默认关闭；打开时宿主日志会出现 `dsh-remote: auth cookie minted for <ip>: dsh-auth-…=…`。这行里就是**一枚可用的 30 天会话凭据**：它不离开本机，但任何能读日志的人（含发给 agent 的日志、备份、工单附件）都能拿它登录。排障后请关掉。
 
 ### 验证
 
 1. patch 里 `enabled: true`、填好 `publicUrl`，重启宿主；
 2. `curl -s http://127.0.0.1:3079/_dsh_utils_remote/status`：应看到 `profile`、`strategy`、`upstream`；宿主重启后 `upstream` 会变，而 3079 不变；
-3. 首次公网访问后宿主日志应出现 `auth cookie minted for …`（`logAuthCookie: true` 时）；
+3. 临时打开 `logAuthCookie` 后，首次公网访问的宿主日志应出现 `auth cookie minted for …`；验证完记得关掉；
 4. 公网地址第一次访问应 302 到 `?token=…`，跟随后 200 且是原版界面；
 5. 隧道只对你的鉴权入口开放，不要把 3079 直接暴露。
 

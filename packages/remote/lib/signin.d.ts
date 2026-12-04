@@ -81,7 +81,7 @@ export declare const SIGN_IN_DEFAULTS: {
  * Install the direct-port sign-in on the Host's auth owner.
  * @param ctx - the row's context; used for logging and the restore effect.
  * @param connection - the Host Connection service, when present.
- * @param config - the two sign-in fields; volatile references are snapshotted here.
+ * @param config - the sign-in fields; volatile references are read per request.
  * @returns whether the wrapper is installed.
  */
 export declare function installSignIn(ctx: SignInContext, connection: ConnectionLike | undefined, config?: SignInConfig): boolean;

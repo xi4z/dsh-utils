@@ -301,6 +301,14 @@ test('settlements are keyed by call id, taken once, and expire', () => {
 
   recordAutoReviewSettle(store, 'call-3', { toolName: 'bash', reason: autoReviewReason, at: 0 })
   assert.equal(takeAutoReviewSettle(store, 'call-3', 120_001), undefined)
+
+  const bounded = new Map()
+  for (let index = 0; index < 700; index += 1) {
+    recordAutoReviewSettle(bounded, 'call-' + index, { toolName: 'bash', reason: autoReviewReason, at: index })
+  }
+  assert.equal(bounded.size, 512, 'the settlement record stays bounded')
+  assert.equal(bounded.has('call-0'), false, 'the oldest settlement is evicted')
+  assert.equal(takeAutoReviewSettle(bounded, 'call-699', 699).toolName, 'bash')
   assert.equal(store.size, 0, 'expired entries are pruned')
 })
 
@@ -480,6 +488,26 @@ test('policyInfo.withdraw: settles the request from outside and ends the pending
   assert.equal(await pending, 'allowed-once')
   assert.equal(info.withdraw(request, 'allowed-once'), false) // already settled
   assert.equal(info.withdraw({ agent: {} }, 'rejected'), false) // never held by the gate
+})
+
+test('policyInfo.withdraw wins even when the downstream rejects on the abort it triggers', async () => {
+  const ctx = fakeCtx()
+  apply(ctx, refs({ origins: ['all'], windowSeconds: 60 }))
+  const info = effectsRun(ctx).approvalPolicyInfo
+  const { listener } = listenerOf(ctx, 'approval/request')
+  const request = { agent: { id: 'root-1', session: fakeSession({ messages: [userMsg('schedule')] }) } }
+  let shown
+  // The Host gateway rejects the forwarded prompt when its signal aborts; the
+  // outside answer must still be the settlement the gate reports.
+  const pending = listener(request, () => new Promise((_, reject) => {
+    shown = request.signal
+    request.signal.addEventListener('abort', () => reject(request.signal.reason), { once: true })
+  }))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(info.withdraw(request, 'allowed-once'), true)
+  assert.equal(await pending, 'allowed-once')
+  assert.equal(shown.aborted, true)
+  await new Promise((resolve) => setTimeout(resolve, 10)) // no unhandled rejection
 })
 
 test('listener: the caller signal still reaches the delegated prompt (turn cancellation)', async () => {

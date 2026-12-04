@@ -176,6 +176,21 @@ test('session views: embed keeps the chrome-less view, session alone deep-links 
   assert.ok(embedded.includes(EMBED_CSS))
 })
 
+test('session ids are validated and never break out of the injected script', () => {
+  // An invalid id is ignored: embed still works, a bare session query does not.
+  assert.deepEqual(parseSessionView('?embed=1&session='), { embed: true })
+  assert.deepEqual(parseSessionView('?embed=1&session=bad%3Cscript%3E'), { embed: true })
+  assert.equal(parseSessionView('?session=%3Cscript%3Ealert(1)%3C%2Fscript%3E'), undefined)
+  assert.deepEqual(parseSessionView('?session=session-a'), { embed: false, session: 'session-a' })
+
+  const html = '<html><body>stock</body></html>'
+  const evil = '</script><script>alert(1)</script>'
+  for (const injected of [injectEmbed(html, evil), injectSession(html, evil)]) {
+    assert.ok(!injected.includes('</script><script>alert(1)</script>'), 'the payload must be escaped')
+  }
+  assert.equal(injectSession(html, evil), html, 'an invalid deep-link id injects nothing')
+})
+
 test('the remote link service publishes the public session URL', async () => {
   const { apply, sessionDeepLink } = await import('../lib/index.js')
   const provided = {}
@@ -289,6 +304,11 @@ test('location rewrite only touches the loopback authority', () => {
   assert.equal(
     rewriteLocation('https://other.example/x', 'http://127.0.0.1:3080', 'https://dsh.example.com'),
     'https://other.example/x',
+  )
+  // A configured mount path is preserved instead of collapsing to the origin.
+  assert.equal(
+    rewriteLocation('http://127.0.0.1:3080/x?y=1', 'http://127.0.0.1:3080', 'https://dsh.example.com/ui/'),
+    'https://dsh.example.com/ui/x?y=1',
   )
 })
 

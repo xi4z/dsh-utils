@@ -12,6 +12,39 @@
  */
 /** Marker id so a reload never stacks two copies. */
 const STYLE_ID = 'dsh-utils-embed';
+/**
+ * Session ids accepted from a URL. DSH ids are UUIDs (sometimes prefixed with
+ * `session-`); anything else is ignored instead of being interpolated into the
+ * injected script, where a quote or `</script>` would escape the string.
+ */
+const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/u;
+/**
+ * Normalize an untrusted Session id.
+ * @param raw - query-string value or a caller-supplied id.
+ * @returns the trimmed id when it matches the accepted shape, else undefined.
+ */
+export function normalizeSessionId(raw) {
+    if (typeof raw !== 'string')
+        return undefined;
+    const value = raw.trim();
+    return SESSION_ID_PATTERN.test(value) ? value : undefined;
+}
+/**
+ * Render one string as a JS literal that is also safe inside an inline
+ * `<script>`: `JSON.stringify` escapes quotes and backslashes but leaves
+ * `</script>` intact, which the HTML parser would read as the end of the
+ * element.
+ * @param value - the string to embed.
+ * @returns the escaped `"..."` literal.
+ */
+function scriptString(value) {
+    return JSON.stringify(value)
+        .replace(/</gu, '\\u003c')
+        .replace(/>/gu, '\\u003e')
+        .replace(/&/gu, '\\u0026')
+        .replace(/\u2028/gu, '\\u2028')
+        .replace(/\u2029/gu, '\\u2029');
+}
 /** Hides every Host chrome surface an embedded view must not offer. */
 export const EMBED_CSS = [
     '[class*="_frame"]{grid-template-columns:0px minmax(0px,1fr) 0px !important}',
@@ -28,7 +61,7 @@ export const EMBED_CSS = [
  * @returns the script body without a script wrapper.
  */
 function selectionBootstrap(sessionId, embed) {
-    const want = JSON.stringify(sessionId ?? '');
+    const want = scriptString(sessionId ?? '');
     const lines = ['(function(){'];
     if (embed) {
         lines.push('var STYLE_ID=' + JSON.stringify(STYLE_ID) + ';', 'var CSS=' + JSON.stringify(EMBED_CSS) + ';', 'var hidden=false;', 'function hide(){if(hidden)return;hidden=true;var old=document.getElementById(STYLE_ID);if(old)return;var s=document.createElement("style");s.id=STYLE_ID;s.textContent=CSS;(document.head||document.documentElement).appendChild(s)}');
@@ -46,7 +79,7 @@ function selectionBootstrap(sessionId, embed) {
  * @returns the script body without a script wrapper.
  */
 export function embedBootstrap(sessionId) {
-    return selectionBootstrap(sessionId, true);
+    return selectionBootstrap(normalizeSessionId(sessionId), true);
 }
 /**
  * Build the injected bootstrap for a full-UI Session deep link.
@@ -54,7 +87,8 @@ export function embedBootstrap(sessionId) {
  * @returns the script body without a script wrapper.
  */
 export function sessionBootstrap(sessionId) {
-    return selectionBootstrap(sessionId, false);
+    const wanted = normalizeSessionId(sessionId);
+    return wanted === undefined ? '' : selectionBootstrap(wanted, false);
 }
 /** Insert a payload immediately before the closing body tag. */
 function injectPayload(html, payload) {
@@ -80,7 +114,8 @@ export function injectEmbed(html, sessionId) {
  * @returns the document with the selection script before the closing body tag.
  */
 export function injectSession(html, sessionId) {
-    return injectPayload(html, '<script>' + sessionBootstrap(sessionId) + '</script>');
+    const bootstrap = sessionBootstrap(sessionId);
+    return bootstrap === '' ? html : injectPayload(html, '<script>' + bootstrap + '</script>');
 }
 /**
  * Parse the embed / Session-deep-link request out of a query string.
@@ -90,8 +125,9 @@ export function injectSession(html, sessionId) {
 export function parseSessionView(search) {
     const params = new URLSearchParams(search);
     const embed = params.get('embed') === '1';
-    const session = params.get('session');
-    const selected = session === null || session === '' ? undefined : session;
+    // An invalid id is ignored (embed still works) instead of reaching the
+    // injected script; a bare invalid `session` query is not a view request.
+    const selected = normalizeSessionId(params.get('session'));
     if (!embed && selected === undefined)
         return undefined;
     return selected === undefined ? { embed } : { embed, session: selected };

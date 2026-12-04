@@ -111,7 +111,10 @@ interface SessionLike {
         readonly cwd?: string;
         readonly origin?: string;
     };
+    /** Deprecated event array: older Host lines only. */
     readonly events?: readonly SessionEventLike[];
+    /** Current Host API: an immutable snapshot of the committed log. */
+    readonly snapshotEvents?: () => readonly SessionEventLike[];
 }
 interface AgentLike {
     readonly id?: unknown;

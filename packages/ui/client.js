@@ -19,6 +19,7 @@ window.__ModuleLoader__.load({
     // package name and by `${bundle}#${rowId}`.
     const BUNDLE = '@xi4z/dsh-utils'
     const APPROVAL_NS = 'dsh-approval-policy'
+    const APPROVAL_QQ_NS = 'dsh-approval-qq'
     const NOTIFY_NS = 'dsh-notify'
     const REMOTE_NS = 'dsh-remote'
     const RETRY_NS = 'dsh-retry'
@@ -28,6 +29,7 @@ window.__ModuleLoader__.load({
       ['subagent', '子智能体'],
       ['scheduled', '定时任务'],
       ['cron', 'cron 任务'],
+      ['interactive', '人工会话（interactive）'],
       ['all', '全部审批'],
     ]
 
@@ -57,6 +59,24 @@ window.__ModuleLoader__.load({
       { key: 'autoReviewContent', label: '回传复核内容', kind: 'boolean', hint: '窗口拒绝的是自动审批发起的请求时，把复核内容附进模型读到的工具结果。' },
     ]
 
+    const APPROVAL_QQ_FIELDS = [
+      { key: 'enabled', label: '启用 QQ 审批卡片', kind: 'boolean', hint: '关闭时完全不碰 approval/request。' },
+      { key: 'relayUrl', label: 'relay 审批地址', kind: 'text', hint: '以 /approval 结尾，例如 https://notify.example.com/_qq/approval；支持 ${ENV}。' },
+      { key: 'sharedKey', label: '共享密钥', kind: 'secret', hint: '只写密钥；relay 没配 approval.key 时复用它的 gotify.clientToken。' },
+      { key: 'deviceLabel', label: '设备名', kind: 'text', hint: '卡片上显示；留空取主机名。' },
+      { key: 'sendDelayMs', label: '发卡防抖（毫秒）', kind: 'number', min: 0, hint: '自动裁决落在这个窗口内就不出卡。' },
+      { key: 'pollWaitSeconds', label: '长轮询窗口（秒）', kind: 'number', min: 1, max: 30, hint: 'relay 侧等待点击的时长；点击后通常 1 秒内恢复。' },
+      { key: 'timeoutMs', label: '单次请求超时（毫秒）', kind: 'number', min: 500 },
+      { key: 'includeSubagents', label: '包含子会话', kind: 'boolean', hint: '子代理会话的审批也镜像到 QQ。' },
+      { key: 'dryRun', label: '只记日志不发卡', kind: 'boolean', hint: '确认 relay 配置无误后再关闭。' },
+      { key: 'allowReceipt', label: '允许回执文案', kind: 'text', hint: '留空 = 点击后不发被动回执。' },
+      { key: 'denyReceipt', label: '拒绝回执文案', kind: 'text' },
+      { key: 'translateEnglish', label: '英文原因翻译成中文', kind: 'boolean', hint: '自动审批的英文原因先经宿主模型翻译，失败保留原文。' },
+      { key: 'translateTimeoutMs', label: '翻译预算（毫秒）', kind: 'number', min: 200 },
+      { key: 'translateProvider', label: '翻译 provider', kind: 'text', hint: '留空 = 宿主的 agentDefaultModel 当前选择。' },
+      { key: 'translateModel', label: '翻译 model', kind: 'text' },
+    ]
+
     const REASONS = [
       ['completed', '完成'],
       ['error', '出错'],
@@ -75,10 +95,10 @@ window.__ModuleLoader__.load({
       { key: 'gotifyUrl', label: '网关地址', kind: 'text', hint: '如 https://notify.example.com；配了 targets 后忽略这一项。' },
       { key: 'gotifyToken', label: '网关 token', kind: 'secret', hint: '只写密钥：不回显实际值；页面上只显示是否已存在。留空保存保持现有密钥，填入新值则替换。直接从 Gotify 复制即可，全角标点、大写前缀和漏掉的点会自动纠正。' },
       { key: 'gotifyPriority', label: '默认优先级', kind: 'number', min: 0, hint: 'targets 没单独指定优先级时使用。' },
-      { key: 'gotifyHeaders', label: '附加请求头', kind: 'json', empty: {}, hint: 'JSON 对象，用于反代 Basic Auth 等；X-Gotify-Key 始终以目标 token 为准。' },
+      { key: 'gotifyHeaders', label: '附加请求头', kind: 'json', empty: {}, hint: 'JSON 对象，用于反代 Basic Auth 等；X-Gotify-Key 始终以目标 token 为准。Authorization 等头会明文显示在本页。' },
       {
         key: 'targets', label: '多目标', kind: 'json', empty: [],
-        hint: 'JSON 数组：[{"name":"qq-home","url":"https://…","token":"…","priority":3,"devices":["办公本"]}]；非空时忽略上面的单目标字段。',
+        hint: 'JSON 数组：[{"name":"qq-home","url":"https://…","token":"…","priority":3,"devices":["办公本"]}]；非空时忽略上面的单目标字段。注意：token 在数组里无法标为只写密钥，会明文出现在本页，建议改用 tokenEnv。',
       },
       { key: 'deviceName', label: '设备名', kind: 'text', hint: '留空取主机名；多设备区分的基础。' },
       { key: 'deviceLabel', label: '设备显示名', kind: 'text', hint: '渲染到 {device} 占位符；留空同设备名。' },
@@ -109,11 +129,11 @@ window.__ModuleLoader__.load({
         hint: 'auto 按 profile 判定：desktop 用 preserve-desktop-ui，web 用 passthrough。',
       },
       { key: 'autoBootstrap', label: '自动引导首次登录（隧道）', kind: 'boolean', hint: '经代理进来的首页 401 时跳一次到宿主签发的 token 地址；关掉就只能用启动行打印的地址。' },
-      { key: 'autoSignIn', label: '直接端口自动登录', kind: 'boolean', hint: '不走隧道、直接打开宿主端口（如 127.0.0.1:3080）时，用宿主自己的 launch token 换 cookie；与上面总开关无关。' },
-      { key: 'signInMaxPerMinute', label: '直接端口跳转上限', kind: 'number', min: 1, max: 600, hint: '浏览器拒收 cookie 时的兜底预算，每分钟每个来源。' },
+      { key: 'autoSignIn', label: '直接端口自动登录', kind: 'boolean', hint: '不走隧道、直接打开宿主端口（如 127.0.0.1:3080）时，用宿主自己的 launch token 换 cookie；与上面总开关无关，保存后立即生效。' },
+      { key: 'signInMaxPerMinute', label: '直接端口跳转上限', kind: 'number', min: 1, max: 600, hint: '浏览器拒收 cookie 时的兜底预算；进程级（不是按来源），保存后立即生效。' },
       { key: 'allowRemoteListen', label: '允许非回环监听', kind: 'boolean', hint: '代理会改写 Host/Origin 栅栏，所以默认只监听回环；只在隧道拨不到回环时才打开。保存后要重启宿主才生效。' },
       { key: 'bootstrapMaxPerMinute', label: '每分钟跳转上限', kind: 'number', min: 1, max: 120, hint: '每个来源每分钟最多引导几次，防止 cookie 被拒时来回跳。' },
-      { key: 'logAuthCookie', label: '日志回显 cookie', kind: 'boolean', hint: '把宿主刚签发的 dsh-auth-* 写进宿主日志；那是一枚可用的会话凭据，排障后建议关掉。' },
+      { key: 'logAuthCookie', label: '日志回显 cookie', kind: 'boolean', hint: '把宿主刚签发的 dsh-auth-* 写进宿主日志；那是一枚可用的 30 天会话凭据，默认关闭，排障时才打开。' },
     ]
 
     const RETRY_FIELDS = [
@@ -183,6 +203,15 @@ window.__ModuleLoader__.load({
       return error instanceof Error ? error.message : String(error)
     }
 
+    /** Whether two arrays carry the same string members, ignoring order. */
+    function sameStringSet(left, right) {
+      const a = Array.isArray(left) ? left : []
+      const b = Array.isArray(right) ? right : []
+      if (a.length !== b.length) return false
+      const members = new Set(b)
+      return a.every((item) => members.has(item))
+    }
+
     /** Key-order-independent JSON text, for change detection on `json` fields. */
     function stable(value) {
       if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`
@@ -230,7 +259,11 @@ window.__ModuleLoader__.load({
           next[field.key] = draft[field.key] === true
         } else if (field.kind === 'origins') {
           const chosen = [...(draft[field.key] ?? [])]
-          next[field.key] = ORIGINS.map(([id]) => id).filter((id) => chosen.includes(id))
+          const known = ORIGINS.map(([id]) => id)
+          // Keep ids this page does not render (a newer Host may support more
+          // sources); dropping them would silently downgrade the policy.
+          const extra = chosen.filter((id) => !known.includes(id))
+          next[field.key] = [...known.filter((id) => chosen.includes(id)), ...extra]
         } else if (field.kind === 'checks') {
           const chosen = new Set(draft[field.key] ?? [])
           next[field.key] = field.options.map(([id]) => id).filter((id) => chosen.has(id))
@@ -282,9 +315,13 @@ window.__ModuleLoader__.load({
         }
         const changed = field.kind === 'json'
           ? stable(after) !== stable(before === undefined ? (field.empty ?? {}) : before)
-          : field.kind === 'origins' || field.kind === 'checks' || field.kind === 'lines'
-            ? JSON.stringify(after) !== JSON.stringify(Array.isArray(before) ? before : [])
-            : after !== before
+          : field.kind === 'origins'
+            // The page stores origins in canonical order; compare as sets so a
+            // merely reordered stored value is not rewritten on every save.
+            ? !sameStringSet(after, before)
+            : field.kind === 'checks' || field.kind === 'lines'
+              ? JSON.stringify(after) !== JSON.stringify(Array.isArray(before) ? before : [])
+              : after !== before
         if (changed) ops.push({ op: 'set', path: [field.key], value: after })
       }
       return ops
@@ -378,19 +415,34 @@ window.__ModuleLoader__.load({
 
     /** One component's configuration section: fields, validation, save, reset. */
     function Section({ form, fields, title, intro, ns, directMutate, describeSecrets }) {
+      // The form's snapshot is the source of truth: subscribe so a Host-side
+      // change (another tab, a CLI save, a rollback after a refusal) repaints
+      // instead of leaving a stale draft that the next save would write back.
+      const [, setFormRevision] = React.useState(0)
+      React.useEffect(() => {
+        if (form === null || form === undefined || typeof form.subscribe !== 'function') return undefined
+        return form.subscribe(() => setFormRevision((value) => value + 1))
+      }, [form])
       const state = form.getSnapshot()
       const [draft, setDraft] = React.useState(() => toDraft(fields, state.value))
       const [status, setStatus] = React.useState('')
       // The refused write, kept so each field it touched can carry its own mark.
       const [refusal, setRefusal] = React.useState(null)
+      // A dirty draft must survive an external snapshot, and its save must carry
+      // the revision the draft was based on so the Host can report a conflict
+      // instead of silently overwriting the other writer.
+      const dirtyRef = React.useRef(false)
+      const baseRevisionRef = React.useRef(typeof state.revision === 'number' ? state.revision : undefined)
       const secretFields = fields.filter((field) => field.kind === 'secret')
       const secretAvailable = secretFields.length > 0 && typeof describeSecrets === 'function'
       // undefined = no secret channel, null = first read in flight, [] = read.
       const [secrets, setSecrets] = React.useState(secretAvailable ? null : undefined)
 
       React.useEffect(() => {
+        if (dirtyRef.current) return
         setDraft(toDraft(fields, state.value))
-      }, [state.value])
+        baseRevisionRef.current = typeof state.revision === 'number' ? state.revision : undefined
+      }, [state.value, state.revision])
 
       React.useEffect(() => {
         if (!secretAvailable) {
@@ -422,11 +474,13 @@ window.__ModuleLoader__.load({
         secretFlags[field.key] = secrets === undefined ? undefined : secrets === null ? null : found === undefined ? false : found.set === true
       }
       const update = (key, value) => {
+        dirtyRef.current = true
         setStatus('')
         setRefusal(null)
         setDraft((current) => ({ ...current, [key]: value }))
       }
       const toggleOption = (key, id, checked) => {
+        dirtyRef.current = true
         setStatus('')
         setRefusal(null)
         setDraft((current) => {
@@ -482,15 +536,18 @@ window.__ModuleLoader__.load({
       const save = async () => {
         setStatus('保存中…')
         try {
-          // Re-read the snapshot at click time: a page kept open while the Host
-          // reloaded entries would otherwise send a stale revision.
           const current = typeof form.getSnapshot === 'function' ? form.getSnapshot() : state
           const ops = changesOf(fields, parseDraft(fields, draft), current?.value ?? state.value ?? {})
           if (ops.length === 0) {
-            setStatus('已保存')
+            setStatus('没有需要保存的改动')
             return
           }
-          const revision = typeof current?.revision === 'number' ? current.revision : state.revision
+          // A draft is based on the snapshot it was read from: keep that
+          // revision so a concurrent writer surfaces as settings/conflict
+          // instead of being silently overwritten by a freshly read token.
+          const revision = dirtyRef.current && typeof baseRevisionRef.current === 'number'
+            ? baseRevisionRef.current
+            : (typeof current?.revision === 'number' ? current.revision : state.revision)
           if (typeof directMutate === 'function' && ns !== undefined) {
             // Write through the Host API directly so a refusal keeps its reason;
             // the shared form refreshes from settings/document-updated.
@@ -502,16 +559,27 @@ window.__ModuleLoader__.load({
               return
             }
             if (response !== null && typeof response === 'object' && response.ok === true) {
+              dirtyRef.current = false
+              if (typeof response.value?.revision === 'number') baseRevisionRef.current = response.value.revision
               setRefusal(null)
               afterWrite(response.value)
               setStatus('已保存')
               return
             }
             refuse('保存', ops, rejectionReason(response?.error))
+            if (response?.error?.code === 'settings/conflict') {
+              // Another writer won: reload the namespace and drop this draft so
+              // the page shows the effective values instead of a dead draft.
+              dirtyRef.current = false
+              const latest = typeof form.getSnapshot === 'function' ? form.getSnapshot() : current
+              setDraft(toDraft(fields, latest?.value ?? {}))
+              baseRevisionRef.current = typeof latest?.revision === 'number' ? latest.revision : undefined
+            }
             return
           }
           const accepted = await form.mutate(ops, revision)
           if (accepted) {
+            dirtyRef.current = false
             setRefusal(null)
             afterWrite(null)
             setStatus('已保存')
@@ -532,6 +600,7 @@ window.__ModuleLoader__.load({
         const defaults = base !== null && typeof base === 'object' && !Array.isArray(base)
           ? base
           : fresh?.value ?? current?.value ?? state.value ?? {}
+        dirtyRef.current = false
         setDraft(toDraft(fields, defaults))
         afterWrite(view)
         setStatus('已恢复默认设置')
@@ -1425,9 +1494,6 @@ window.__ModuleLoader__.load({
         throw new Error('无法连接宿主服务，请检查页面连接后重试。')
       }
       if (response.status === 401) throw new Error('登录状态已过期，请刷新页面后重试。')
-      if (response.status === 404) {
-        throw new Error('宿主还没有加载 utils-agents 组件（HTTP 404）。请重启 dsh web；如果已重启，请在插件页确认 utils-agents 行已启用。')
-      }
       let body = null
       try {
         body = await response.json()
@@ -1436,6 +1502,11 @@ window.__ModuleLoader__.load({
       }
       if (!response.ok) {
         const detail = body !== null && typeof body === 'object' && typeof body.error === 'string' ? body.error : ''
+        // A 404 with a reason is an expired id / missing preset, not a missing
+        // component; only a bare 404 means the route was never registered.
+        if (response.status === 404 && detail === '') {
+          throw new Error('宿主还没有加载 utils-agents 组件（HTTP 404）。请重启 dsh web；如果已重启，请在插件页确认 utils-agents 行已启用。')
+        }
         const failure = new Error('utils-agents 请求失败（HTTP ' + response.status + '）' + (detail === '' ? '' : '：' + detail))
         failure.status = response.status
         throw failure
@@ -1477,6 +1548,13 @@ window.__ModuleLoader__.load({
       const [drafts, setDrafts] = React.useState({})
       const [baseline, setBaseline] = React.useState({})
       const [readState, setReadState] = React.useState('idle')
+      // Refs make a re-read see the live draft/baseline without adding them to
+      // the effect's dependency list (which would loop on every keystroke).
+      const draftsRef = React.useRef(drafts)
+      draftsRef.current = drafts
+      const baselineRef = React.useRef(baseline)
+      baselineRef.current = baseline
+      const discardOnReadRef = React.useRef(false)
       const [saving, setSaving] = React.useState(false)
       const [repo, setRepo] = React.useState(null)
       const [repoState, setRepoState] = React.useState('idle')
@@ -1503,6 +1581,7 @@ window.__ModuleLoader__.load({
       const [notice, setNotice] = React.useState('')
       const [reloadKey, setReloadKey] = React.useState(0)
       const [filesKey, setFilesKey] = React.useState(0)
+      const lastPresetRef = React.useRef(selectedId)
 
       React.useEffect(function () {
         let cancelled = false
@@ -1537,8 +1616,13 @@ window.__ModuleLoader__.load({
       React.useEffect(function () {
         if (selectedId === '') return undefined
         let cancelled = false
-        setFiles([])
-        setSelectedFileId('')
+        // Switching targets starts a fresh file list; a plain refresh keeps the
+        // current selection (the updater below only falls back when it is gone).
+        if (lastPresetRef.current !== selectedId) {
+          lastPresetRef.current = selectedId
+          setFiles([])
+          setSelectedFileId('')
+        }
         setFilesState('loading')
         wbRequest('files', { params: { presetId: selectedId, sessionId: sessionId } }).then(function (body) {
           if (cancelled) return
@@ -1708,26 +1792,41 @@ window.__ModuleLoader__.load({
         }
         let cancelled = false
         setReadState('reading')
-        wbRequest('file', { params: { id: selectedFileId, sessionId: sessionId } }).then(function (body) {
+        const readingId = selectedFileId
+        const dirtyBefore = Object.prototype.hasOwnProperty.call(draftsRef.current, readingId)
+          && Object.prototype.hasOwnProperty.call(baselineRef.current, readingId)
+          && draftsRef.current[readingId] !== baselineRef.current[readingId]
+        const discard = discardOnReadRef.current
+        discardOnReadRef.current = false
+        wbRequest('file', { params: { id: readingId, sessionId: sessionId } }).then(function (body) {
           if (cancelled) return
           const content = typeof body.content === 'string' ? body.content : ''
-          setBaseline(function (previous) {
-            const next = Object.assign({}, previous)
-            next[selectedFileId] = content
-            return next
-          })
-          setDrafts(function (previous) {
-            if (Object.prototype.hasOwnProperty.call(previous, selectedFileId)) return previous
-            const next = Object.assign({}, previous)
-            next[selectedFileId] = content
-            return next
-          })
+          const keepDraft = dirtyBefore && !discard
+          if (!keepDraft) {
+            setBaseline(function (previous) {
+              const next = Object.assign({}, previous)
+              next[readingId] = content
+              return next
+            })
+            setDrafts(function (previous) {
+              const next = Object.assign({}, previous)
+              next[readingId] = content
+              return next
+            })
+          }
           const nextFile = wbFile(body.file, null)
           if (nextFile.id !== '') {
             setFiles(function (previous) {
-              return previous.map(function (file) { return file.id === selectedFileId ? nextFile : file })
+              return previous.map(function (file) {
+                if (file.id !== readingId) return file
+                // Keep the previous stamp for a kept draft, so the Host's stale
+                // write check still fires instead of silently overwriting disk.
+                if (keepDraft) return Object.assign({}, nextFile, { exists: file.exists, mtimeMs: file.mtimeMs })
+                return nextFile
+              })
             })
           }
+          if (keepDraft) setNotice('磁盘内容已更新；你的草稿仍在，保存时会提示冲突。')
           setReadState('ready')
         }).catch(function (failure) {
           if (cancelled) return
@@ -1761,6 +1860,12 @@ window.__ModuleLoader__.load({
       const enabledSkills = skills.filter(function (skill) { return skill.enabled }).length
 
       const refresh = function () {
+        // An explicit re-read is the one path allowed to drop a dirty draft;
+        // implicit reloads (a skill toggle, a sync) keep it and warn instead.
+        if (dirty && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+          if (!window.confirm('当前文件有未保存的修改。重新读取会放弃这些修改，继续吗？')) return
+        }
+        discardOnReadRef.current = true
         setError('')
         setNotice('')
         setReloadKey(function (key) { return key + 1 })
@@ -1797,6 +1902,9 @@ window.__ModuleLoader__.load({
         setNotice('')
         try {
           const result = await wbRequest('file', {
+            // The Host resolves the project chain from the request URL; sending
+            // sessionId only in the body made a project-level save miss its cwd.
+            params: { sessionId: sessionId },
             body: {
               sessionId: sessionId,
               id: selectedFileId,
@@ -1916,6 +2024,10 @@ window.__ModuleLoader__.load({
 
       const saveKey = async function (clear) {
         if (preset === null || busy !== '') return
+        if (!clear && keyDraft.trim() === '') {
+          setNotice('粘贴私钥后再保存；要清除请点“清除”。')
+          return
+        }
         setBusy('key')
         setError('')
         setNotice('')
@@ -1937,6 +2049,10 @@ window.__ModuleLoader__.load({
 
       const saveDeployKey = async function (clear) {
         if (busy !== '') return
+        if (!clear && deployKeyDraft.trim() === '') {
+          setNotice('粘贴私钥后再保存；要清除请点“清除”。')
+          return
+        }
         setBusy('deploy-key')
         setError('')
         setNotice('')
@@ -1944,7 +2060,9 @@ window.__ModuleLoader__.load({
           const result = await wbRequest('deploy-key', { body: { key: clear ? '' : deployKeyDraft } })
           setDeployKey(wbKeyStatus(result.key))
           setDeployKeyDraft('')
-          setNotice(clear ? '已清除通用 Deploy Key。' : '已保存通用 Deploy Key。')
+          // Report what the Host actually ended up with, not what was asked.
+          const cleared = clear || (result.key !== null && typeof result.key === 'object' && result.key.source !== 'stored')
+          setNotice(cleared ? '已清除通用 Deploy Key。' : '已保存通用 Deploy Key。')
         } catch (failure) {
           setError(messageOf(failure))
         } finally {
@@ -2059,6 +2177,10 @@ window.__ModuleLoader__.load({
 
       const saveSharedRepoKey = async function (clear) {
         if (busy !== '') return
+        if (!clear && sharedRepoKeyDraft.trim() === '') {
+          setNotice('粘贴私钥后再保存；要清除请点“清除”。')
+          return
+        }
         setBusy('shared-key')
         setError('')
         setNotice('')
@@ -2103,8 +2225,11 @@ window.__ModuleLoader__.load({
           const imported = rows.filter(function (row) { return row.status === 'imported' }).length
           const existed = rows.filter(function (row) { return row.status === 'exists' }).length
           const failed = rows.filter(function (row) { return row.status === 'error' })
+          const skipped = rows.filter(function (row) { return row.status === 'skipped' })
           if (failed.length > 0) setError('部分预设导入失败：' + failed.map(function (row) { return row.id + '：' + row.error }).join('；'))
-          else setNotice('导入完成：新导入 ' + imported + ' 个' + (existed > 0 ? '，已存在 ' + existed + ' 个' : ''))
+          else setNotice('导入完成：新导入 ' + imported + ' 个'
+            + (existed > 0 ? '，已存在 ' + existed + ' 个' : '')
+            + (skipped.length > 0 ? '，跳过 ' + skipped.length + ' 个（' + skipped.map(function (row) { return row.id + '：' + (row.error || '已跳过') }).join('；') + '）' : ''))
           setReloadKey(function (key) { return key + 1 })
           setSharedKey(function (key) { return key + 1 })
         } catch (failure) {
@@ -2210,6 +2335,8 @@ window.__ModuleLoader__.load({
         if (isGlobal || view === 'markdown') {
           if (filesState === 'loading') {
             body.push(h('p', { className: 'dswb-note', key: 'filesLoading' }, '正在读取 Markdown 文件…'))
+          } else if (filesState === 'error') {
+            body.push(h('p', { className: 'dswb-note', key: 'filesError' }, '文件列表读取失败；请用“重读”重试。'))
           } else if (files.length === 0) {
             body.push(h('p', { className: 'dswb-note', key: 'filesEmpty' }, '这个目标下没有 Markdown 文件。'))
           } else {
@@ -2217,7 +2344,8 @@ window.__ModuleLoader__.load({
               className: 'dswb-select', key: 'fileSelect', value: selectedFileId,
               'aria-label': '选择 Markdown 文件', onChange: function (event) { openFile(event.target.value) },
             }, files.map(function (file) {
-              return h('option', { key: file.id, value: file.id }, file.label + (file.exists ? '' : '（未创建）'))
+              const scope = typeof file.scope === 'string' && file.scope !== '' ? ' · ' + file.scope : ''
+              return h('option', { key: file.id, value: file.id }, file.label + scope + (file.exists ? '' : '（未创建）'))
             })))
             if (currentFile !== null) {
               body.push(h('div', { className: 'dswb-fileBar', key: 'fileBar' }, [
@@ -2306,7 +2434,7 @@ window.__ModuleLoader__.load({
                   }),
                 ]),
                 h('label', { className: 'dswb-field', key: 'targetDir' }, [
-                  h('span', { className: 'dswb-label' }, '检出目录（仓库根，任意绝对路径）'),
+                  h('span', { className: 'dswb-label' }, '检出目录（仓库根；不能是 /、/etc、主目录或 $DSH_HOME 本身）'),
                   h('input', {
                     className: 'dswb-input', value: sharedRepoDraft.targetDir,
                     onChange: function (event) { setSharedRepoField('targetDir', event.target.value) },
@@ -2338,11 +2466,11 @@ window.__ModuleLoader__.load({
                   h('textarea', {
                     className: 'dswb-textarea', value: sharedRepoKeyDraft,
                     onChange: function (event) { setSharedRepoKeyDraft(event.target.value) },
-                    placeholder: '粘贴 OpenSSH 私钥；留空并点“保存”等于清除。',
+                    placeholder: '粘贴 OpenSSH 私钥；留空不能保存，清除请点“清除”。',
                   }),
                 ]),
                 h('div', { className: 'dswb-actions', key: 'keyActions' }, [
-                  h('button', { className: 'dswb-btn', key: 'saveKey', type: 'button', disabled: busy !== '', onClick: function () { saveSharedRepoKey(false) } }, '保存 Deploy Key'),
+                  h('button', { className: 'dswb-btn', key: 'saveKey', type: 'button', disabled: busy !== '' || sharedRepoKeyDraft.trim() === '', onClick: function () { saveSharedRepoKey(false) } }, '保存 Deploy Key'),
                   h('button', { className: 'dswb-btn', key: 'clearKey', type: 'button', disabled: busy !== '', onClick: function () { saveSharedRepoKey(true) } }, '清除'),
                   h('span', { className: 'dswb-status', key: 'keyState' }, '密钥来源：' + wbKeyText(sharedRepo.key)),
                 ]),
@@ -2514,11 +2642,11 @@ window.__ModuleLoader__.load({
               h('textarea', {
                 className: 'dswb-textarea', value: keyDraft,
                 onChange: function (event) { setKeyDraft(event.target.value) },
-                placeholder: '粘贴 OpenSSH 私钥；留空并点“保存”等于清除。',
+                placeholder: '粘贴 OpenSSH 私钥；留空不能保存，清除请点“清除”。',
               }),
             ]))
             body.push(h('div', { className: 'dswb-actions', key: 'keyActions' }, [
-              h('button', { className: 'dswb-btn', key: 'saveKey', type: 'button', disabled: busy !== '', onClick: function () { saveKey(false) } }, '保存 Deploy Key'),
+              h('button', { className: 'dswb-btn', key: 'saveKey', type: 'button', disabled: busy !== '' || keyDraft.trim() === '', onClick: function () { saveKey(false) } }, '保存 Deploy Key'),
               h('button', { className: 'dswb-btn', key: 'clearKey', type: 'button', disabled: busy !== '', onClick: function () { saveKey(true) } }, '清除'),
               h('span', { className: 'dswb-status', key: 'keyState' }, '密钥来源：' + wbKeyText(repo.key)),
             ]))
@@ -2541,12 +2669,13 @@ window.__ModuleLoader__.load({
               h('textarea', {
                 className: 'dswb-textarea', value: deployKeyDraft,
                 onChange: function (event) { setDeployKeyDraft(event.target.value) },
-                placeholder: '粘贴 OpenSSH 私钥；留空并点“保存”等于清除。未配置密钥路径或该仓库自己的 Deploy Key 时使用。',
+                placeholder: '粘贴 OpenSSH 私钥；留空不能保存，清除请点右侧“清除”。未配置密钥路径或该仓库自己的 Deploy Key 时使用。',
               }),
             ]),
             h('div', { className: 'dswb-actions', key: 'actions' }, [
               h('button', {
-                className: 'dswb-btn dswb-primary', key: 'save', type: 'button', disabled: busy !== '',
+                className: 'dswb-btn dswb-primary', key: 'save', type: 'button',
+                disabled: busy !== '' || deployKeyDraft.trim() === '',
                 onClick: function () { saveDeployKey(false) },
               }, busy === 'deploy-key' ? '保存中…' : '保存通用 Deploy Key'),
               h('button', {
@@ -2620,6 +2749,12 @@ window.__ModuleLoader__.load({
         }
       })()
       const approvalForm = ctx.configForms.get(APPROVAL_NS)
+      let approvalQqForm = null
+      try {
+        approvalQqForm = ctx.configForms.get(APPROVAL_QQ_NS) || null
+      } catch {
+        approvalQqForm = null
+      }
       const notifyForm = ctx.configForms.get(NOTIFY_NS)
       const remoteForm = ctx.configForms.get(REMOTE_NS)
       const retryForm = ctx.configForms.get(RETRY_NS)
@@ -2631,6 +2766,7 @@ window.__ModuleLoader__.load({
       }
       ctx.effect(() => () => {
         approvalForm.dispose()
+        if (approvalQqForm !== null) approvalQqForm.dispose()
         notifyForm.dispose()
         remoteForm.dispose()
         retryForm.dispose()
@@ -2640,6 +2776,11 @@ window.__ModuleLoader__.load({
         form: approvalForm, fields: APPROVAL_FIELDS, ns: APPROVAL_NS, directMutate, describeSecrets,
         title: '无人值守审批门控',
         intro: '给 subagent／定时／cron 的审批请求设定应答窗口，超时按 fail-closed 落定。',
+      })
+      const ApprovalQqRowPage = approvalQqForm === null ? null : RowPage({
+        form: approvalQqForm, fields: APPROVAL_QQ_FIELDS, ns: APPROVAL_QQ_NS, directMutate, describeSecrets,
+        title: 'QQ 审批卡片',
+        intro: '把待审批请求镜像成 QQ 卡片，按钮点击即回答审批；超时按无人值守门控的窗口自动拒绝。',
       })
       const NotifyRowPage = RowPage({
         form: notifyForm, fields: NOTIFY_FIELDS, ns: NOTIFY_NS, directMutate, describeSecrets,
@@ -2702,12 +2843,17 @@ window.__ModuleLoader__.load({
 
       // Each component owns one page, keyed the way the Plugins page addresses a
       // row's configuration: `${bundle}#${rowId}`.
-      ctx.effect(() => ctx.configForms.whileServed([APPROVAL_NS, NOTIFY_NS, REMOTE_NS, RETRY_NS, AGENTS_NS], (served) => {
+      ctx.effect(() => ctx.configForms.whileServed([APPROVAL_NS, APPROVAL_QQ_NS, NOTIFY_NS, REMOTE_NS, RETRY_NS, AGENTS_NS], (served) => {
         const offs = []
         if (served.has(APPROVAL_NS)) {
           offs.push(ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
             name: 'plugins.row.config', key: `${BUNDLE}#${APPROVAL_NS}`,
           }, ApprovalRowPage)))
+        }
+        if (served.has(APPROVAL_QQ_NS) && ApprovalQqRowPage !== null) {
+          offs.push(ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
+            name: 'plugins.row.config', key: `${BUNDLE}#${APPROVAL_QQ_NS}`,
+          }, ApprovalQqRowPage)))
         }
         if (served.has(NOTIFY_NS)) {
           offs.push(ctx.slots.inject('plugins.row.config', () => ctx.slots.register({

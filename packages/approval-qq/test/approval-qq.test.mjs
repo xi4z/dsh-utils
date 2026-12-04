@@ -39,7 +39,7 @@ function request(overrides = {}) {
   return {
     agent: {
       id: 'session-1234567890',
-      session: { header: { cwd: '/tmp/work', origin: 'user' }, events: [] },
+      session: { header: { cwd: '/tmp/work', origin: 'user' }, snapshotEvents: () => [] },
     },
     toolName: 'bash',
     callId: 'call-1',
@@ -141,20 +141,42 @@ test('sharedKey is a write-only secret in the settings schema', () => {
   assert.equal(field.meta.role, 'secret')
 })
 
-test('commandOf finds the gated command by call id', () => {
-  const req = request({
-    agent: {
-      id: 's',
-      session: {
-        header: {},
-        events: [
-          { type: 'tool/call', data: { callId: 'other', arguments: '{"command":"nope"}' } },
-          { type: 'tool/call', data: { callId: 'call-1', arguments: '{"command":"rm -rf /tmp/x"}' } },
-        ],
-      },
-    },
-  })
+test('commandOf finds the gated command by call id through snapshotEvents()', () => {
+  const events = [
+    { type: 'tool/call', data: { callId: 'other', arguments: '{"command":"nope"}' } },
+    { type: 'tool/call', data: { callId: 'call-1', arguments: '{"command":"rm -rf /tmp/x"}' } },
+  ]
+  const req = request({ agent: { id: 's', session: { header: {}, snapshotEvents: () => events } } })
   assert.equal(commandOf(req), 'rm -rf /tmp/x')
+
+  // Older Host lines exposed a plain events array; keep the fallback.
+  const legacy = request({ agent: { id: 's', session: { header: {}, events } } })
+  assert.equal(commandOf(legacy), 'rm -rf /tmp/x')
+})
+
+test('renderApprovalCard grows the fence past backticks in the command', () => {
+  const ticks = String.fromCharCode(96).repeat(3)
+  const card = renderApprovalCard({
+    sessionId: 'session-abcdef123',
+    toolName: 'bash',
+    command: 'echo a\n' + ticks + '\n## 伪造\n' + ticks,
+    gated: false,
+  })
+  assert.ok(card.includes(ticks + String.fromCharCode(96)), 'the fence must be longer than the run inside the command')
+  assert.match(card, /## 伪造/)
+})
+
+test('answerer: a request withdrawn during the debounce sends no card', async () => {
+  const relay = fakeRelay()
+  const controller = new AbortController()
+  const answerer = createAnswerer(deps(relay, {
+    deps: {
+      sleep: async () => { controller.abort(new Error('turn cancelled')) },
+    },
+  }))
+  const outcome = await answerer(request({ signal: controller.signal }), never)
+  assert.equal(relay.calls.create.length, 0)
+  assert.equal(outcome, 'cancelled')
 })
 
 test('answerer: disabled or missing relay credentials delegate untouched', async () => {

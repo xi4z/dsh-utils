@@ -24,6 +24,14 @@ import type { Context } from '@deepseek-ai/cordis';
 import { type KeyStatus } from './git.js';
 import { type Options } from './util.js';
 import { type SkillRepositoryConfig } from './utils-config.js';
+/**
+ * Reject checkout roots that would write into (or recursively scan) a system
+ * or home root. Ordinary project directories stay allowed; a typo such as `/`,
+ * `/etc` or the home directory itself must not become a clone target or a
+ * skill-scan root.
+ * @param target - resolved absolute checkout directory.
+ */
+export declare function assertSafeTargetDir(target: string): void;
 /** Durable settings for one shared skill repository. */
 export type SharedRepoState = SkillRepositoryConfig;
 /** Checkout status for the shared skill repository. */

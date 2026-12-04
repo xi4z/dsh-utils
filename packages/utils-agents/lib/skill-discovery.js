@@ -16,6 +16,8 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { readUtilsConfig } from './utils-config.js';
 /** Provider name reported in the skill catalog. */
 export const PROVIDER_NAME = 'utils-agents';
+/** Largest `SKILL.md` this provider reads; a bigger file is not a usable skill. */
+export const SKILL_FILE_MAX_BYTES = 1024 * 1024;
 /** Ranks sit one step below the shipped filesystem provider, so flat skills win collisions. */
 const RANKS = {
     // An explicitly configured Skill repository outranks every inferred root, so
@@ -42,6 +44,8 @@ export const SKILL_DISCOVERY_DEFAULTS = {
     extraRoots: [],
     ignoreDirs: ['.system', 'node_modules', '.git'],
 };
+/** How long a watcher may stay unreferenced before it is closed. */
+const WATCHER_IDLE_MS = 30 * 60_000;
 /**
  * Register the recursive skill provider on the host `skills` registry.
  * @param ctx - plugin context carrying the `skills` service.
@@ -86,7 +90,7 @@ class RecursiveSkillProvider {
         this.ctx = ctx;
         this.control = control;
         this.config = config;
-        this.options = normalizeConfig(ctx, config);
+        this.options = normalizeConfigOr(ctx, config);
         control.signal.addEventListener('abort', () => {
             void this.dispose();
         }, { once: true });
@@ -97,12 +101,15 @@ class RecursiveSkillProvider {
      * @returns candidates, or an incomplete observation when a scan failed.
      */
     async list(options = {}) {
+        options.signal?.throwIfAborted();
         this.syncOptions();
         const roots = await this.roots(options.cwd);
+        options.signal?.throwIfAborted();
         this.observeRoots(roots);
         const candidates = [];
         let complete = true;
         for (const root of roots) {
+            options.signal?.throwIfAborted();
             const scan = await scanRoot(root, this.options, this.ctx, this.name);
             if (!scan.complete)
                 complete = false;
@@ -206,12 +213,37 @@ class RecursiveSkillProvider {
     observeRoots(roots) {
         if (!this.options.watch || this.disposed)
             return;
+        const now = Date.now();
         for (const root of roots) {
-            if (this.watchers.has(root.path))
+            const existing = this.watchers.get(root.path);
+            if (existing !== undefined) {
+                existing.lastUsed = now;
                 continue;
-            const watcher = { root, handle: undefined, polling: undefined, lastSignature: undefined, closed: false };
+            }
+            const watcher = {
+                root,
+                handle: undefined,
+                polling: undefined,
+                lastSignature: undefined,
+                closed: false,
+                lastUsed: now,
+            };
             this.watchers.set(root.path, watcher);
             void this.openWatcher(watcher);
+        }
+        // Sessions for other projects may never be opened again; drop watchers no
+        // listing has referenced for a while so the map cannot grow forever.
+        for (const [path, watcher] of this.watchers) {
+            if (now - watcher.lastUsed < WATCHER_IDLE_MS)
+                continue;
+            watcher.closed = true;
+            watcher.handle?.close();
+            watcher.handle = undefined;
+            if (watcher.polling !== undefined) {
+                clearInterval(watcher.polling);
+                watcher.polling = undefined;
+            }
+            this.watchers.delete(path);
         }
     }
     /**
@@ -478,6 +510,11 @@ async function readSkill(path, signal) {
     let raw;
     try {
         resolvedPath = await realpath(path);
+        const info = await stat(resolvedPath);
+        // Refuse an oversized file instead of materializing it in the main process
+        // (the catalog is rebuilt often, so one huge file would hurt repeatedly).
+        if (!info.isFile() || info.size > SKILL_FILE_MAX_BYTES)
+            return undefined;
         raw = await readFile(resolvedPath, { encoding: 'utf8', signal });
     }
     catch (error) {
@@ -808,6 +845,18 @@ function isIgnored(dirName, options) {
  * @param raw - raw row config.
  * @returns normalized options.
  */
+function normalizeConfigOr(ctx, raw) {
+    try {
+        return normalizeConfig(ctx, raw);
+    }
+    catch (error) {
+        // A malformed saved value must not abort activation of the whole
+        // utils-agents row (the provider factory is called synchronously by the
+        // Host registry): fall back to defaults and keep serving.
+        ctx.logger.warn(`utils-agents skills: invalid discovery config, using defaults: ${errorMessage(error)}`);
+        return { ...SKILL_DISCOVERY_DEFAULTS };
+    }
+}
 function normalizeConfig(ctx, raw) {
     const root = (unwrap(raw) ?? {});
     if (typeof root !== 'object' || Array.isArray(root))
@@ -820,7 +869,9 @@ function normalizeConfig(ctx, raw) {
     const value = (key) => unwrap(root[key]);
     const options = { ...SKILL_DISCOVERY_DEFAULTS };
     options.minDepth = positiveInteger('minDepth', value('minDepth') ?? SKILL_DISCOVERY_DEFAULTS.minDepth, 1);
-    options.maxDepth = positiveInteger('maxDepth', value('maxDepth') ?? SKILL_DISCOVERY_DEFAULTS.maxDepth, options.minDepth);
+    // Clamp instead of throwing when maxDepth < minDepth: the pair is validated
+    // independently by the schema, and a cross-field slip must not kill the row.
+    options.maxDepth = Math.max(positiveInteger('maxDepth', value('maxDepth') ?? SKILL_DISCOVERY_DEFAULTS.maxDepth, 1), options.minDepth);
     options.debounceMs = nonNegativeInteger('debounceMs', value('debounceMs') ?? SKILL_DISCOVERY_DEFAULTS.debounceMs);
     options.pollIntervalMs = positiveInteger('pollIntervalMs', value('pollIntervalMs') ?? SKILL_DISCOVERY_DEFAULTS.pollIntervalMs, 250);
     options.watch = booleanOption('watch', value('watch') ?? SKILL_DISCOVERY_DEFAULTS.watch);

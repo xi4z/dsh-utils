@@ -13,12 +13,12 @@
  * @module dsh-utils/utils-agents/native
  */
 
-import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, relative, resolve } from 'node:path'
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { discoverPresets } from './presets.js'
 import { readSharedRepoState, sharedKeyStatus } from './global-repo.js'
-import { runGit, type GitOutcome } from './git.js'
+import { readRepoState, runGit, targetPath, type GitOutcome } from './git.js'
 import {
   AgentsError,
   dshHome,
@@ -32,6 +32,11 @@ import { sharedPresetId } from './shared.js'
 
 /** Directory trees never copied into the shared repository. */
 const IGNORED_PUBLISH_DIRS = new Set(['.git', 'node_modules', '.dsh-utils', '.temp', '.tmp'])
+
+/** Publishing bounds: one huge or unexpectedly deep preset must fail loudly. */
+const PUBLISH_MAX_FILE_BYTES = 5 * 1024 * 1024
+const PUBLISH_MAX_TOTAL_BYTES = 50 * 1024 * 1024
+const PUBLISH_MAX_FILES = 2000
 
 /** The registry surface this module needs. */
 interface NativeRegistry {
@@ -203,7 +208,12 @@ export async function publishPresets(
   const results: PublishResult[] = []
   for (const preset of presets) {
     const destination = join(target, '.dsh', 'preset', preset.id)
-    const files = await copyPresetTree(ctx, preset.path, destination)
+    // Never publish the preset's own skill-repository checkout: it can be a
+    // private repository, and copying it would both leak its content into the
+    // shared repository and duplicate the whole tree.
+    const repo = await readRepoState(preset, options).catch(() => undefined)
+    const skip = repo === undefined ? undefined : resolve(targetPath(preset, repo))
+    const files = await copyPresetTree(ctx, preset.path, destination, skip)
     results.push({ id: preset.id, files })
   }
 
@@ -233,9 +243,11 @@ function nativeRegistry(ctx: Context): NativeRegistry | undefined {
   return service as unknown as NativeRegistry
 }
 
-/** Copy one preset directory, skipping local-only trees and symlinks. */
-async function copyPresetTree(ctx: Context, source: string, destination: string): Promise<number> {
+/** Copy one preset directory, skipping local-only trees, checkouts and symlinks. */
+async function copyPresetTree(ctx: Context, source: string, destination: string, skip?: string): Promise<number> {
   let count = 0
+  let total = 0
+  const sourceRoot = resolve(source)
   const walk = async (dir: string): Promise<void> => {
     let entries
     try {
@@ -248,10 +260,21 @@ async function copyPresetTree(ctx: Context, source: string, destination: string)
       if (IGNORED_PUBLISH_DIRS.has(entry.name)) continue
       const path = join(dir, entry.name)
       if (entry.isDirectory()) {
+        const resolved = resolve(path)
+        if (skip !== undefined && (resolved === skip || resolved.startsWith(skip + sep))) continue
+        // Any nested checkout (the skills repo, a submodule) stays out.
+        if (resolved !== sourceRoot && await exists(join(path, '.git'))) continue
         await walk(path)
         continue
       }
       if (!entry.isFile()) continue
+      const info = await stat(path)
+      if (info.size > PUBLISH_MAX_FILE_BYTES) {
+        throw new AgentsError('预设有超过 5 MiB 的文件，拒绝发布：' + relative(source, path), 413)
+      }
+      total += info.size
+      if (total > PUBLISH_MAX_TOTAL_BYTES) throw new AgentsError('预设内容超过 50 MiB，拒绝发布', 413)
+      if (count >= PUBLISH_MAX_FILES) throw new AgentsError('预设文件数超过 ' + PUBLISH_MAX_FILES + '，拒绝发布', 413)
       const rel = relative(source, path)
       const target = join(destination, rel)
       await mkdir(dirname(target), { recursive: true, mode: 0o755 })

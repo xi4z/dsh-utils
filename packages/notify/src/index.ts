@@ -48,7 +48,6 @@ import type {} from '@deepseek-ai/dsh-agent'
 import z from '@deepseek-ai/schemastery'
 
 export const name = 'dsh-notify'
-export const inject = ['agents']
 
 /** Turn-end reasons a deployment may subscribe to. */
 export const NOTIFY_REASONS = ['completed', 'error', 'aborted', 'blocked'] as const
@@ -143,7 +142,7 @@ export const Config = z.object({
   notifyOnQuestion: z.boolean().default(DEFAULTS.notifyOnQuestion).description('Notify when a question is waiting for you.').volatile(),
   questionDelayMs: z.natural().default(DEFAULTS.questionDelayMs).description('Question debounce; an answer inside it suppresses the push.').volatile(),
   approvalDelayMs: z.natural().default(DEFAULTS.approvalDelayMs).description('Approval debounce; an automatic decision inside it suppresses the push.').volatile(),
-  includeSubagents: z.boolean().default(DEFAULTS.includeSubagents).description('Also notify sessions that are not roots.').volatile(),
+  includeSubagents: z.boolean().default(DEFAULTS.includeSubagents).description('Also notify sessions whose header.origin is subagent.').volatile(),
   summaryChars: z.natural().default(DEFAULTS.summaryChars).description('Plain-text budget for {reply}.').volatile(),
   timeoutMs: z.natural().min(100).default(DEFAULTS.timeoutMs).description('Single HTTP timeout; one retry follows.').volatile(),
   dryRun: z.boolean().default(DEFAULTS.dryRun).description('Log the payload instead of sending it.').volatile(),
@@ -1015,17 +1014,17 @@ interface EventDataLike {
 /** Structural slice of one agent. */
 interface AgentLike {
   readonly id: string
-  readonly session?: { readonly header?: { readonly cwd?: string } }
+  readonly session?: {
+    readonly header?: {
+      readonly cwd?: string
+      /** 'subagent' for a session created as a subagent child. */
+      readonly origin?: string
+    }
+  }
 }
 
-/**
- * Structural slice of the agent registry. 0.2.2 exposes `list()`; older host
- * lines expose `roots()` for the same live agents, so both are read.
- */
-interface AgentRegistryLike {
-  roots?(): readonly AgentLike[]
-  list?(): readonly AgentLike[]
-}
+/** How many sessions keep a turn record before the oldest is dropped. */
+const MAX_TRACKED_SESSIONS = 500
 
 /** Per-session record of the most recent finished turn. */
 interface TurnState {
@@ -1117,6 +1116,12 @@ export function apply(ctx: Context, config: NotifyConfig = {}): void {
   const stateOf = (id: string): TurnState => {
     let current = turns.get(id)
     if (!current) {
+      // Bound a long-lived Host that has seen thousands of sessions; the oldest
+      // record belongs to a session that is long gone.
+      if (turns.size >= MAX_TRACKED_SESSIONS) {
+        const oldest = turns.keys().next().value
+        if (oldest !== undefined) turns.delete(oldest)
+      }
       current = { turn: undefined, reason: undefined, error: undefined, reply: '', notified: false }
       turns.set(id, current)
     }
@@ -1244,26 +1249,23 @@ export function apply(ctx: Context, config: NotifyConfig = {}): void {
     if (payload.status !== 'idle') return
     const agent = payload.agent
 
-    let isRoot = true
-    try {
-      const registry = ctx.agents as unknown as AgentRegistryLike
-      const roots = registry.roots?.() ?? registry.list?.() ?? []
-      isRoot = roots.some((root) => root.id === agent.id)
-    } catch (error) {
-      trace('roots-error', { error: errorMessage(error) })
-    }
+    // A subagent session carries `header.origin === 'subagent'` (the same
+    // marker dsh-approval-qq and dsh-approval-policy read). The agent registry
+    // only exposes `list()`; deriving "root" from it would treat every live
+    // agent as its own root and defeat `includeSubagents: false`.
+    const isSubagent = agent.session?.header?.origin === 'subagent'
 
     const state = turns.get(agent.id)
     trace('agent/idle', {
       sessionId: agent.id,
-      isRoot,
+      isSubagent,
       turn: state?.turn,
       reason: state?.reason,
       notified: state?.notified,
       matched: state ? cfg.notifyOnReasons.includes(state.reason as NotifyReason) : false,
     })
 
-    if (!cfg.includeSubagents && !isRoot) return
+    if (!cfg.includeSubagents && isSubagent) return
     if (!state || state.notified) return
     if (!cfg.notifyOnReasons.includes(state.reason as NotifyReason)) return
     state.notified = true
@@ -1284,10 +1286,16 @@ export function apply(ctx: Context, config: NotifyConfig = {}): void {
 
   const disposeSession = ctx.on('session/event', onSessionEvent as never)
   const disposeStatus = ctx.on('agent/status', onAgentStatus as never)
+  const disposeAgent = ctx.on('agent/disposed', (payload: { agent?: { id?: unknown } }) => {
+    const id = String(payload?.agent?.id ?? '')
+    if (id !== '') turns.delete(id)
+  })
   ctx.effect(() => () => {
     if (typeof disposeSession === 'function') disposeSession()
     if (typeof disposeStatus === 'function') disposeStatus()
+    if (typeof disposeAgent === 'function') disposeAgent()
     for (const timer of pending.values()) clearTimeout(timer)
     pending.clear()
+    turns.clear()
   })
 }

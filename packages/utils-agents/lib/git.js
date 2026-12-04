@@ -91,6 +91,8 @@ export async function saveRepoConfig(ctx, preset, options, body) {
     validateSubdir(targetSubdir);
     if (keyPath !== '') {
         const expanded = expandAbsolute(keyPath);
+        if (/[\u0000-\u001f\u007f]/u.test(expanded))
+            throw new AgentsError('密钥路径包含控制字符', 400);
         if (!(await exists(expanded)))
             throw new AgentsError('密钥路径不存在：' + expanded, 400);
     }
@@ -173,18 +175,25 @@ export async function syncRepo(ctx, preset, options) {
             throw gitError('快进合并失败', merged);
         message = '已快进到最新提交';
     }
+    let ok = true;
     if (state.recurseSubmodules) {
         const sync = await runGit(['-C', target, 'submodule', 'sync', '--recursive'], undefined, key.file);
-        if (sync.code !== 0)
+        if (sync.code !== 0) {
+            ok = false;
+            message += '；子模块 sync 失败';
             ctx.logger.warn('utils-agents: submodule sync failed: ' + sync.stderr.trim());
+        }
         const update = await runGit(['-C', target, 'submodule', 'update', '--init', '--recursive'], undefined, key.file);
-        if (update.code !== 0)
+        if (update.code !== 0) {
+            ok = false;
+            message += '；子模块 update 失败';
             ctx.logger.warn('utils-agents: submodule update failed: ' + update.stderr.trim());
+        }
     }
     const status = await targetStatus(ctx, preset, state);
     const record = {
         at: new Date().toISOString(),
-        ok: true,
+        ok,
         commit: status.commit ?? '',
         skills: status.skills,
         message,
@@ -297,6 +306,10 @@ export function validateRepoUrl(raw) {
 }
 /** Parse one repository URL. */
 function parseRepoUrl(raw) {
+    // git's `ext::` (and similar `proto::` transports) run a helper command; a
+    // repository URL saved through the panel must not reach them.
+    if (/^[A-Za-z][A-Za-z0-9+.-]*::/.test(raw))
+        throw new AgentsError('不支持 ext:: 等命令型仓库地址', 400);
     const https = /^(https?):\/\/([^/]+)\/(.+)$/i.exec(raw);
     if (https !== null) {
         const kind = https[1].toLowerCase() === 'https' ? 'https' : 'http';
@@ -359,11 +372,42 @@ export function validateSubdir(raw) {
     }
     return value;
 }
+/**
+ * Quote one value for a POSIX shell command line.
+ *
+ * `GIT_SSH_COMMAND` is interpreted by the shell, and its value comes from a
+ * user-configured path: double quotes would still expand `$(...)`/backticks.
+ * @param value - raw value.
+ * @returns a single-quoted shell word.
+ */
+function shellQuote(value) {
+    return "'" + value.replace(/'/gu, "'\\''") + "'";
+}
+/** Environment variables that would redirect git at another repository. */
+const GIT_ENV_BLOCKLIST = [
+    'GIT_DIR',
+    'GIT_WORK_TREE',
+    'GIT_INDEX_FILE',
+    'GIT_OBJECT_DIRECTORY',
+    'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+    'GIT_COMMON_DIR',
+    'GIT_NAMESPACE',
+    'GIT_CEILING_DIRECTORIES',
+    'GIT_PREFIX',
+];
 /** Run one git command without a shell, with prompts disabled. */
 export async function runGit(args, cwd, keyFile) {
     const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+    // A DSH process started from a hook or IDE can inherit GIT_DIR/GIT_WORK_TREE;
+    // `git -C <target>` would silently operate on a different repository.
+    for (const key of GIT_ENV_BLOCKLIST)
+        delete env[key];
+    for (const key of Object.keys(env)) {
+        if (key.startsWith('GIT_CONFIG_'))
+            delete env[key];
+    }
     if (keyFile !== undefined) {
-        env.GIT_SSH_COMMAND = 'ssh -i ' + JSON.stringify(keyFile) + ' -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new';
+        env.GIT_SSH_COMMAND = 'ssh -i ' + shellQuote(keyFile) + ' -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new';
     }
     return await new Promise((resolvePromise) => {
         execFile('git', args, { cwd, env, timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER }, (error, stdout, stderr) => {

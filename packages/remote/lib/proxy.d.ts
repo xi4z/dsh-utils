@@ -117,10 +117,10 @@ export declare function rebaseUrl(value: string, base: string): string;
  * redirect never sends the browser to its own machine.
  * @param location - upstream header value.
  * @param upstreamBase - upstream origin such as `http://127.0.0.1:3080`.
- * @param publicOrigin - public origin to substitute.
+ * @param publicBase - public root (origin plus optional mount path) to substitute.
  * @returns the header value to send downstream.
  */
-export declare function rewriteLocation(location: string, upstreamBase: string, publicOrigin: string): string;
+export declare function rewriteLocation(location: string, upstreamBase: string, publicBase: string): string;
 /**
  * Whether a request named the configured public root.
  *

@@ -15,6 +15,8 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { discoverPresets } from './presets.js';
 import { errorMessage, normalizeOptions, serviceOf, } from './util.js';
+/** Error marker for a preset directory the legacy bridge cannot register yet. */
+const MISSING_COMPOSITION = '缺少 agent.cordis.yml';
 /**
  * Create the bridge. Registration is lazy: the first list request performs it,
  * so the route can report a useful status even when agentPresets is absent.
@@ -70,14 +72,20 @@ export function createLegacyBridge(ctx, config) {
         let order = 1000;
         for (const preset of byId.values()) {
             order += 1;
-            if (known.has(preset.id) || records.has(preset.id))
+            if (known.has(preset.id))
+                continue;
+            const recorded = records.get(preset.id);
+            // A missing composition is re-checked on every pass: the user may create
+            // the file after the panel first listed the preset. Real registration
+            // failures stay recorded so they are not retried in a hot loop.
+            if (recorded !== undefined && recorded.error !== MISSING_COMPOSITION)
                 continue;
             const composition = join(preset.path, 'agent.cordis.yml');
             try {
                 await access(composition);
             }
             catch {
-                records.set(preset.id, { id: preset.id, path: preset.path, unregister: undefined, error: '缺少 agent.cordis.yml' });
+                records.set(preset.id, { id: preset.id, path: preset.path, unregister: undefined, error: MISSING_COMPOSITION });
                 continue;
             }
             try {

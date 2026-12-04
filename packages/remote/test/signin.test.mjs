@@ -195,9 +195,10 @@ test('keeps the mount prefix in the redirect', () => {
   assert.equal(response.state.headers.location, '/sub/?token=tok-123')
 })
 
-test('stops redirecting once the minute budget is spent', () => {
+test('stops redirecting once the minute budget is spent (limit read live)', () => {
   const auth = fakeAuth()
-  installSignIn(fakeContext(), { browserAuth: auth }, { signInMaxPerMinute: 2 })
+  let limit = 2
+  installSignIn(fakeContext(), { browserAuth: auth }, { signInMaxPerMinute: { get: () => limit } })
 
   const statuses = []
   for (let i = 0; i < 3; i += 1) {
@@ -207,16 +208,36 @@ test('stops redirecting once the minute budget is spent', () => {
   }
 
   assert.deepEqual(statuses, [303, 303, 401])
+
+  limit = 1
+  const narrowed = captured()
+  auth.authorizeIndex(get('/'), narrowed)
+  assert.equal(narrowed.state.status, 401, 'a lower saved limit applies to the next request')
 })
 
-test('autoSignIn: false leaves the Host gate untouched', () => {
+test('autoSignIn is read live: off leaves the Host gate untouched, on applies without a restart', () => {
   const auth = fakeAuth()
-  const installed = installSignIn(fakeContext(), { browserAuth: auth }, { autoSignIn: false })
+  let enabled = false
+  const installed = installSignIn(fakeContext(), { browserAuth: auth }, {
+    autoSignIn: { get: () => enabled },
+    signInMaxPerMinute: { get: () => 30 },
+  })
 
-  assert.equal(installed, false)
-  const response = captured()
-  auth.authorizeIndex(get('/'), response)
-  assert.equal(response.state.status, 401)
+  assert.equal(installed, true, 'the patch is installed and reads the switch per request')
+  const off = captured()
+  auth.authorizeIndex(get('/'), off)
+  assert.equal(off.state.status, 401)
+
+  enabled = true
+  const on = captured()
+  auth.authorizeIndex(get('/'), on)
+  assert.equal(on.state.status, 303)
+  assert.equal(on.state.headers.location, '/?token=tok-123')
+
+  enabled = false
+  const offAgain = captured()
+  auth.authorizeIndex(get('/'), offAgain)
+  assert.equal(offAgain.state.status, 401)
 })
 
 test('a Host without the expected shape only warns', () => {

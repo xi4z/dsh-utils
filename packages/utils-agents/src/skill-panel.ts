@@ -245,16 +245,16 @@ async function describe(
     signal: request.signal,
     ...(agent === undefined ? {} : { scope: agent as never }),
   }
-  const skills = await listWithOriginals(ctx, registry, originals, options)
+  const listing = await listWithOriginals(ctx, registry, originals, options)
   const disabled = disabledNames(config)
   const disabledSet = new Set(disabled)
-  const rows = skills
+  const rows = listing.skills
     .map((skill) => describeSkill(skill, disabledSet))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
   return {
     sessionId: sessionId ?? null,
     cwd,
-    complete: true,
+    complete: listing.complete,
     skills: rows,
     disabledSkills: disabled,
   }
@@ -356,7 +356,7 @@ async function listWithOriginals(
   registry: RegistryLike | undefined,
   originals: Originals,
   options: SkillViewOptions,
-): Promise<SkillSummary[]> {
+): Promise<{ skills: SkillSummary[]; complete: boolean }> {
   if (registry === undefined) throw new Error('skill registry is unavailable')
   const host = (ctx as unknown as { skills?: RegistryLike }).skills
   const same = underlying(registry) === underlying(host)
@@ -365,14 +365,15 @@ async function listWithOriginals(
     // `list` would resolve that through the pinned proxy, so read the captured
     // raw snapshot for the panel's unfiltered view.
     const snapshot = await originals.snapshot(options)
-    return snapshot.skills
+    return { skills: snapshot.skills, complete: snapshot.complete !== false }
   }
   const target = underlying(registry) as RegistryLike
   if (typeof target.snapshot === 'function') {
-    return (await target.snapshot(options)).skills
+    const snapshot = await target.snapshot(options)
+    return { skills: snapshot.skills, complete: snapshot.complete !== false }
   }
   if (typeof target.list !== 'function') throw new Error('skill registry does not expose list()')
-  return target.list(options)
+  return { skills: await target.list(options), complete: true }
 }
 
 /**

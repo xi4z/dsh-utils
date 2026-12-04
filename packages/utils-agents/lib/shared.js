@@ -103,9 +103,7 @@ export async function syncSharedPresets(ctx, options, preset, body) {
 export async function autoSyncSharedPresets(ctx, options) {
     const manifest = await readManifest();
     const view = await sharedPresetView(ctx, options, null);
-    const repoRoots = view.sources
-        .filter((source) => source.kind === 'global-repo' && source.exists)
-        .map((source) => source.path);
+    const repoRoots = await readableSharedRoots(view.sources);
     const carried = new Set();
     for (const source of view.sources) {
         if (source.kind !== 'global-repo' || !source.exists)
@@ -118,14 +116,21 @@ export async function autoSyncSharedPresets(ctx, options) {
     for (const [id, entry] of Object.entries(manifest.presets)) {
         if (carried.has(id) || options.builtinPresets.includes(id) || RESERVED_IDS.has(id))
             continue;
-        if (entry.source === '' || !repoRoots.some((root) => entry.source === root || isInside(root, entry.source)))
+        if (sharedPresetId(id) === null)
             continue;
-        delete manifest.presets[id];
+        if (entry.source === '' || ![...repoRoots].some((root) => entry.source === root || isInside(root, entry.source)))
+            continue;
         const target = join(localRoot, id);
-        if (!(await directoryOf(target)))
+        if (!(await directoryOf(target))) {
+            // Nothing on disk to remove; forget the ownership record.
+            delete manifest.presets[id];
             continue;
+        }
         try {
             await rm(target, { recursive: true, force: true });
+            // Only forget ownership after the removal succeeded, so a failed rm can
+            // be retried on the next pass instead of leaving an orphaned directory.
+            delete manifest.presets[id];
             removed.push(id);
         }
         catch (error) {
@@ -194,6 +199,38 @@ export function sharedPresetId(name) {
     if (name.includes('/') || name.includes('\\') || name.includes(String.fromCharCode(0)))
         return null;
     return name;
+}
+/**
+ * Repository roots whose preset layout could actually be read this pass.
+ *
+ * A checkout that exists but whose `.dsh` directory is missing, renamed or
+ * unreadable is NOT proof that its presets were deleted; pruning must only
+ * consider roots that produced a readable layout.
+ * @param sources - discovered shared sources.
+ * @returns the readable checkout roots.
+ */
+async function readableSharedRoots(sources) {
+    const roots = new Set();
+    for (const source of sources) {
+        if (source.kind !== 'global-repo' || !source.exists)
+            continue;
+        let any = false;
+        let readable = true;
+        for (const layout of await sharedLayouts(source.path)) {
+            any = true;
+            try {
+                await readdir(layout);
+            }
+            catch {
+                // One unreadable layout means this root cannot prove a deletion.
+                readable = false;
+                break;
+            }
+        }
+        if (any && readable)
+            roots.add(source.path);
+    }
+    return roots;
 }
 /** Candidate directories inside one scanned repository. */
 async function sharedLayouts(root) {
