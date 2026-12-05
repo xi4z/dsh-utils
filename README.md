@@ -108,7 +108,7 @@ pnpm release             # 按顺序发组件与 bundle；已发布版本跳过
 pnpm release --dry-run   # 只看会不会发，不动 registry
 ```
 
-改了任何组件都要把发行列八个 `package.json` 的版本一起提到同一个值，再打 tag（`packages/memory`、`packages/unified-panel` 不在发布链里，冻结不动）。
+改了任何组件都要把发行列八个 `package.json` 的版本一起提到同一个值，再打 tag（`packages/memory`、`packages/unified-panel` 不在发布链里，但版本号也要跟着一起提）。
 
 ### 升级已安装的 profile
 
@@ -868,7 +868,7 @@ location / {
 
 ## 移出发布链：基础记忆（basic-memory）
 
-> **状态：** 自 2.0.0 起 `dsh-memory` 行不再随 bundle 挂载，`@xi4z/dsh-utils-memory` 也不再随发布列车发布（包冻结在 1.3.0）；源码与单测仍保留在 `packages/memory/`，继续参与 `pnpm build` / `pnpm test`。下面的配置与部署说明只在手动挂载该行时适用。
+> **状态：** 自 2.0.0 起 `dsh-memory` 行不再随 bundle 挂载，`@xi4z/dsh-utils-memory` 也不再随发布列车发布（npm 上停在 1.3.0）；源码与单测仍保留在 `packages/memory/`，继续参与 `pnpm build` / `pnpm test`。下面的配置与部署说明只在手动挂载该行时适用。
 
 典型部署是 Docker 容器 `basic-memory`：宿主 `127.0.0.1:8010` 映射到容器 `8000`，MCP 端点为 `http://127.0.0.1:8010/mcp`（**streamable-http**，无鉴权，因此只绑回环；老式 SSE 端点 DSH 连不上）。知识目录是容器里的 `/app/data`，按项目分目录：`global/` 放跨仓约定与机器环境坑，`repos/<仓库>/` 放单仓库事实。
 
@@ -986,7 +986,7 @@ DSH_UTILS_MEMORY_SMOKE=1 pnpm --filter @xi4z/dsh-utils-memory test
 
 1. 把 `dsh-memory` 行加回 `cordis.patch.yml`（放在 `dsh-retry` 行后）；
 2. 把 `@xi4z/dsh-utils-memory` 加回根 `package.json` 的 dependencies、`scripts/release.mjs` 的 `COMPONENTS` 与 `test/layout.test.mjs` 的 `COMPONENTS`；
-3. 把 `packages/memory/package.json` 的版本对齐当时的 bundle 版本，跑 `pnpm install --lockfile-only`、`pnpm check && pnpm test`，升版本并重新发布。
+3. 确认 `packages/memory/package.json` 的版本与 bundle 一致，跑 `pnpm install --lockfile-only`、`pnpm check && pnpm test`，升版本并重新发布。
 
 ## 暂时移除：跨机会话（unified-panel）
 
@@ -1013,7 +1013,7 @@ DSH_UTILS_MEMORY_SMOKE=1 pnpm --filter @xi4z/dsh-utils-memory test
 └── packages/                 七个进发布链 + 两个留在仓库
     ├── approval-policy/      @xi4z/dsh-utils-approval-policy   行 dsh-approval-policy
     ├── approval-qq/          @xi4z/dsh-utils-approval-qq      行 dsh-approval-qq
-    ├── memory/               @xi4z/dsh-utils-memory            已移出发布链（冻结 1.3.0）
+    ├── memory/               @xi4z/dsh-utils-memory            已移出发布链（不发布）
     ├── notify/               @xi4z/dsh-utils-notify
     ├── remote/               @xi4z/dsh-utils-remote            行 dsh-remote
     ├── retry/                @xi4z/dsh-utils-retry          行 dsh-retry
@@ -1022,7 +1022,7 @@ DSH_UTILS_MEMORY_SMOKE=1 pnpm --filter @xi4z/dsh-utils-memory test
     └── ui/                   @xi4z/dsh-utils-ui             行 utils-ui + client.js
 ```
 
-`packages/<名>/` 各自是标准插件包（`src/index.ts` + `locale/` + `package.json`），发布链里的七个与根包同版本发布。`packages/memory/` 与 `packages/unified-panel/` 仍留在仓库里（继续构建、跑测试），但不挂载、不计入发布链，包版本冻结在最后一次发布的版本。
+`packages/<名>/` 各自是标准插件包（`src/index.ts` + `locale/` + `package.json`），发布链里的七个与根包同版本发布。`packages/memory/` 与 `packages/unified-panel/` 仍留在仓库里（继续构建、跑测试），但不挂载、不计入发布链，npm 上停在最后一次发布的版本（仓库里的版本号仍跟 bundle 一致）。
 
 ## 开发
 

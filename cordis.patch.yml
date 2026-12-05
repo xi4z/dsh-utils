@@ -157,7 +157,7 @@
       name: '@xi4z/dsh-utils-retry'
       config: {}
     # 基础记忆（basic-memory，行 dsh-memory）自 2.0.0 起移出发布链：不再挂载、
-    # 不再随发布列车更新（源码与单测保留在 packages/memory，包冻结在 1.3.0）；
+    # 不再随发布列车发布（源码与单测保留在 packages/memory，版本号仍跟 bundle 一致）；
     # 恢复时把挂载行加回这里，并按 README「移出发布链」一节恢复发布链配置。
     # 跨机会话面板（unified-panel）暂时移出发布链，源码保留在 packages/unified-panel；
     # 恢复时把它的挂载行加回这里并重新发布。
