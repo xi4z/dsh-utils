@@ -86,7 +86,7 @@ window.__ModuleLoader__.load({
     ]
 
     const NOTIFY_FIELDS = [
-      { key: 'enabled', label: '启用', kind: 'boolean', hint: '总开关；关掉后本设备不发任何通知。正文固定，末尾自动附带「跳转至会话」链接（取反向代理入口的公网地址）。' },
+      { key: 'enabled', label: '启用', kind: 'boolean', hint: '总开关；关掉后本设备不发任何通知。正文固定：Gotify 出口按 markdown 排版（加粗字段名、会话 id / 目录放行内代码、回复用引用块），末尾是「跳转至会话」文字超链接（取反向代理入口的公网地址，消息里不摊开长链接）。' },
       { key: 'dryRun', label: '只记日志', kind: 'boolean', hint: '开启时只写日志不发消息，确认配置无误后再关闭。' },
       {
         key: 'transport', label: '出口', kind: 'select',
@@ -110,7 +110,11 @@ window.__ModuleLoader__.load({
       { key: 'questionDelayMs', label: '提问去抖（毫秒）', kind: 'number', min: 0, hint: '窗口内已在界面答复就取消推送。' },
       { key: 'approvalDelayMs', label: '审批去抖（毫秒）', kind: 'number', min: 0, hint: '窗口内已自动裁决就取消推送。' },
       { key: 'includeSubagents', label: '包含子会话', kind: 'boolean', hint: '默认只通知根会话，避免主会话 + N 个子会话连发。' },
-      { key: 'summaryChars', label: '回复摘要长度', kind: 'number', min: 1, hint: '{reply} 纯文本化后的截断长度。' },
+      { key: 'summaryChars', label: '回复摘要长度', kind: 'number', min: 1, hint: '{reply} 纯文本化后的截断长度；也是触发模型摘要的阈值。' },
+      { key: 'summarize', label: '用模型摘要回复', kind: 'boolean', hint: '回复超过「回复摘要长度」时调用宿主模型压成一句话；模型不可用、超时或空答案自动回退纯截断。' },
+      { key: 'summaryProvider', label: '摘要 provider', kind: 'text', hint: '留空 = 跟随宿主 agentDefaultModel 当前选择。' },
+      { key: 'summaryModel', label: '摘要 model', kind: 'text' },
+      { key: 'summaryTimeoutMs', label: '摘要超时（毫秒）', kind: 'number', min: 200 },
       { key: 'timeoutMs', label: '请求超时（毫秒）', kind: 'number', min: 100, hint: '单次 HTTP 超时；失败自动重试一次。' },
       { key: 'traceFile', label: '诊断轨迹文件', kind: 'text', hint: '可选 JSONL 路径，排障用；留空不记录。' },
     ]

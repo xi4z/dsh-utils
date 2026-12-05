@@ -64,7 +64,10 @@ function fakeContext(roots, services = {}) {
   }
 }
 
-const settle = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms))
+// Delivery now runs behind an async hop (the optional model summary), so a
+// loaded machine can exceed one tick; 150ms keeps the assertions honest without
+// making the suite slow.
+const settle = (ms = 150) => new Promise((resolve) => setTimeout(resolve, ms))
 
 test('renders a compact Chinese notification body', () => {
   const body = renderMessage({
@@ -74,11 +77,10 @@ test('renders a compact Chinese notification body', () => {
     reply: '  已完成\n 迁移  ',
     summaryChars: 100,
   })
-  assert.match(body, /^\[DSH\] 会话完成/)
-  assert.match(body, /会话: abcdef12/)
-  assert.match(body, /目录: \/root\/core/)
-  assert.match(body, /结果: 完成/)
+  // Metadata lives in the title line; the body only carries the content.
+  assert.match(body, /^\[DSH\] core · abcdef12 · 完成$/m)
   assert.match(body, /回复: 已完成 迁移/)
+  assert.ok(!body.includes('目录'), body)
 })
 
 test('every notification type ends with the fixed 跳转至会话 link', async () => {
@@ -92,6 +94,23 @@ test('every notification type ends with the fixed 跳转至会话 link', async (
   }
   // No public URL -> no dead link line.
   assert.ok(!renderMessage({ sessionId: 'session-abc123', reason: 'completed' }).includes(SESSION_LINK_LABEL))
+})
+
+test('the 跳转至会话 line is a text hyperlink when the outlet renders markdown', async () => {
+  const { renderQuestionMessage, withSessionLink } = await import('../lib/index.js')
+  const sessionUrl = 'https://dsh.example.com/?session=session-abc123'
+  const turn = renderMessage({ sessionId: 'session-abc123', reason: 'completed', sessionUrl, markdown: true })
+  const question = renderQuestionMessage({ sessionId: 'session-abc123', question: '选哪个？', sessionUrl, markdown: true })
+  const approval = renderApprovalMessage({ sessionId: 'session-abc123', toolName: 'Bash', sessionUrl, markdown: true })
+  for (const body of [turn, question, approval]) {
+    // The URL is the link target, never the visible text: no long raw URL in the body.
+    assert.ok(body.endsWith(`\n[跳转至会话](${sessionUrl})`), body)
+    assert.ok(!body.includes(`跳转至会话: ${sessionUrl}`), body)
+  }
+  assert.equal(withSessionLink('正文', sessionUrl, true), `正文\n\n[跳转至会话](${sessionUrl})`)
+  assert.equal(withSessionLink('正文', sessionUrl), `正文\n跳转至会话: ${sessionUrl}`)
+  // No URL -> untouched, in either form.
+  assert.equal(withSessionLink('正文', '', true), '正文')
 })
 
 test('the turn-end push links to the originating session through dsh-remote', async (t) => {
@@ -334,7 +353,8 @@ test('error and aborted notify under the default reasons', async (t) => {
 
   assert.equal(mock.requests.length, 1)
   const text = mock.requests[0].body.message[0].data.text
-  assert.match(text, /结果: 出错/)
+  const [titleLine] = text.split('\n')
+  assert.ok(titleLine.endsWith('core · sess-6 · 出错'), titleLine)
   assert.match(text, /错误: 429 rate limited/)
 })
 
@@ -399,7 +419,7 @@ test('the session- prefix does not eat the id', () => {
     reply: '',
     summaryChars: 50,
   })
-  assert.match(body, /会话: 01234567/)
+  assert.ok(body.split('\n')[0].includes('01234567'), body)
 })
 
 test('reply is flattened to plain text without markdown', () => {
@@ -482,10 +502,39 @@ test('gotify transport posts title/message split from the rendered body', async 
   assert.equal(request.url, '/message')
   assert.equal(request.authorization, undefined, 'gotify uses X-Gotify-Key, not Bearer')
   assert.equal(request.headers['x-gotify-key'], 'gtfya.test')
-  assert.equal(request.body.title, '[DSH] 会话完成')
-  assert.match(request.body.message, /目录: \/root\/core/)
-  assert.match(request.body.message, /回复: 全部完成/)
+  assert.match(request.body.title, /^\[DSH\] .+ · core · sess-10 · 完成$/)
+  assert.ok(!request.body.message.includes('目录'), request.body.message)
+  assert.ok(request.body.message.includes('> 全部完成'), request.body.message)
   assert.equal(request.body.priority, 3)
+})
+
+test('the gotify outlet renders 跳转至会话 as a text hyperlink, not a raw URL', async (t) => {
+  const mock = await startMock()
+  t.after(() => mock.close())
+  const agent = { id: 'sess-link', session: { header: { cwd: '/root/core' } } }
+  const ctx = fakeContext([agent], {
+    utilsRemote: {
+      publicUrl: 'https://dsh.example.com/',
+      sessionUrl: (id) => `https://dsh.example.com/?session=${id}`,
+    },
+  })
+  apply(ctx, {
+    enabled: true,
+    transport: 'gotify',
+    gotifyUrl: `http://127.0.0.1:${mock.port}`,
+    gotifyToken: 'gtfya.test',
+    dryRun: false,
+    timeoutMs: 3000,
+  })
+
+  ctx.emit('session/event', { id: 'sess-link' }, { type: 'turn/start', data: { turn: 1 } })
+  ctx.emit('session/event', { id: 'sess-link' }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  ctx.emit('agent/status', { agent, status: 'idle' })
+  await settle()
+
+  const body = mock.requests[0].body.message
+  assert.match(body, /\[跳转至会话\]\(https:\/\/dsh\.example\.com\/\?session=sess-link\)/)
+  assert.ok(!body.includes('跳转至会话: https://'), 'the long URL must not be the visible text')
 })
 
 test('gotify transport sends the X-Gotify-Key header', async (t) => {
@@ -669,7 +718,8 @@ test('a human approval ask notifies; an auto-decided one stays silent', async (t
 
 test('the fixed message shows the device label', async () => {
   const { renderMessage, DEFAULT_TEMPLATE } = await import('../lib/index.js')
-  assert.ok(DEFAULT_TEMPLATE.includes('设备: {device}'), 'fixed template should show the device')
+  // The device moved into the title line; the body must not repeat it.
+  assert.ok(!DEFAULT_TEMPLATE.includes('设备'), 'the body must not repeat the device')
   const body = renderMessage({
     sessionId: 'session-0123456789abcdef',
     cwd: '/root/core',
@@ -679,7 +729,7 @@ test('the fixed message shows the device label', async () => {
     device: '办公本',
     host: 'host-a',
   })
-  assert.match(body, /设备: 办公本/)
+  assert.match(body.split('\n')[0], /^\[DSH\] 办公本 · core · /)
 })
 
 test('one event fans out to every matching target with its own token and priority', async (t) => {
@@ -709,7 +759,7 @@ test('one event fans out to every matching target with its own token and priorit
   const priorities = mock.requests.map((request) => request.body.priority).sort()
   assert.deepEqual(priorities, [3, 7])
   for (const request of mock.requests) {
-    assert.match(request.body.message, /会话: sess-20|会话: .*sess-20/i)
+    assert.ok(request.body.title.includes('sess-20'), request.body.title)
   }
 })
 
@@ -764,10 +814,9 @@ test('deviceInTitle prefixes the Gotify title; custom headers are sent', async (
 
   assert.equal(mock.requests.length, 1)
   const [request] = mock.requests
-  assert.equal(request.body.title, '[办公本] [DSH] 会话完成')
+  assert.match(request.body.title, /^\[办公本\] \[DSH\] 办公本 · core · sess-22 · 完成$/)
   assert.equal(request.headers['x-relay-auth'], 'relay-secret')
   assert.equal(request.headers['x-gotify-key'], 'gtfya.hdr', 'token must win over custom headers')
-  assert.match(request.body.message, /设备: 办公本/)
 })
 
 test('targets can come from the environment as JSON (for per-device secrets)', async (t) => {
@@ -792,7 +841,7 @@ test('targets can come from the environment as JSON (for per-device secrets)', a
 
   assert.equal(mock.requests.length, 1)
   assert.equal(mock.requests[0].headers['x-gotify-key'], 'gtfya.env')
-  assert.match(mock.requests[0].body.message, /设备: env-device/)
+  assert.ok(mock.requests[0].body.title.includes('env-device'), mock.requests[0].body.title)
 })
 
 test('a target missing url/token is skipped without failing the others', async (t) => {
@@ -929,7 +978,7 @@ test('gotify url still expands ENV; the token is explicit and ignores the enviro
 
   assert.equal(mock.requests.length, 1)
   assert.equal(mock.requests[0].headers['x-gotify-key'], 'gtfya.explicit')
-  assert.match(mock.requests[0].body.message, /目录: \/root\/core/)
+  assert.ok(mock.requests[0].body.title.includes('core'), mock.requests[0].body.title)
 })
 
 test('gotifyToken is a write-only secret in the settings schema', () => {
@@ -989,4 +1038,176 @@ test('an unset ${ENV} reference leaves the target without a token instead of sen
   assert.equal(list[0].url, 'https://x.example')
   assert.equal(list[0].token, 'from-default')
   assert.equal(list[1].token, '')
+})
+
+test('a markdown outlet keeps the reply as a quote and the rest as bullets', async () => {
+  const { renderQuestionMessage } = await import('../lib/index.js')
+  const body = renderMessage({
+    sessionId: 'session-878e75f4-aaaa',
+    cwd: '/root/core',
+    sessionName: '通知改 markdown',
+    reason: 'completed',
+    reply: '部署完成，3 个服务均已健康',
+    device: '办公本',
+    markdown: true,
+  })
+  assert.equal(body, [
+    '[DSH] 办公本 · core · 通知改 markdown · 完成',
+    '> 部署完成，3 个服务均已健康',
+  ].join('\n'))
+
+  // An absent reply leaves no dangling quote; the error keeps its bullet.
+  const failed = renderMessage({
+    sessionId: 'session-878e75f4-aaaa', cwd: '/root/core', reason: 'error', error: 'upstream 500', markdown: true,
+  })
+  assert.equal(failed, [
+    '[DSH] core · 878e75f4 · 出错',
+    '- **错误**: upstream 500',
+  ].join('\n'))
+  assert.ok(!failed.includes('>'))
+
+  // Free text is still plain-cleaned, so a reply cannot inject markdown.
+  const injected = renderMessage({
+    sessionId: 's', reason: 'completed', reply: '**粗体** `code` [x](http://evil)', markdown: true,
+  })
+  assert.ok(!injected.includes('**粗体**'))
+  assert.ok(!injected.includes('](http://evil)'))
+
+  // Approval puts the tool name in code; a missing tool drops its bullet.
+  const approval = renderApprovalMessage({ sessionId: 's', toolName: 'Bash', reason: 'rm -rf /tmp/x', markdown: true })
+  assert.ok(approval.includes('- **操作**: `Bash`'), approval)
+  const noTool = renderApprovalMessage({ sessionId: 's', reason: 'rm -rf /tmp/x', markdown: true })
+  assert.ok(!noTool.includes('操作'), noTool)
+  assert.ok(!noTool.includes('``'), noTool)
+
+  const question = renderQuestionMessage({ sessionId: 's', question: '选哪个？', options: '允许一次 / 拒绝', markdown: true })
+  assert.ok(question.includes('- **问题**: 选哪个？'), question)
+  assert.ok(question.includes('- **选项**: 允许一次 / 拒绝'), question)
+})
+test('the title is [DSH] 设备 · 目录 · 会话名 · 状态', async () => {
+  const { noticeTitle, dirNameOf } = await import('../lib/index.js')
+  const line = (input) => renderMessage({ reason: 'completed', ...input }).split('\n')[0]
+
+  assert.equal(line({ sessionId: 's1', cwd: '/root/core/projects/dsh-utils', sessionName: '部署隧道', device: '办公本' }),
+    '[DSH] 办公本 · dsh-utils · 部署隧道 · 完成')
+  // No generated title yet -> the short id stands in; a missing device leaves no gap.
+  assert.equal(line({ sessionId: 'session-abcdef123456', cwd: '/root/core' }), '[DSH] core · abcdef12 · 完成')
+  // The home directory reads as ~ instead of its bare basename.
+  assert.equal(dirNameOf('/root'), '~')
+  assert.equal(dirNameOf(''), '')
+  assert.equal(noticeTitle([]), '[DSH]')
+})
+
+test('the generated session title lands in the notification title', async (t) => {
+  const mock = await startMock()
+  t.after(() => mock.close())
+  const agent = { id: 'sess-titled', session: { header: { cwd: '/root/core/projects/dsh-utils' } } }
+  const ctx = fakeContext([agent])
+  apply(ctx, {
+    enabled: true,
+    transport: 'gotify',
+    gotifyUrl: `http://127.0.0.1:${mock.port}`,
+    gotifyToken: 'gtfya.test',
+    deviceLabel: '办公本',
+    dryRun: false,
+    timeoutMs: 3000,
+  })
+
+  ctx.emit('session/event', { id: 'sess-titled' }, { type: 'session/title', data: { title: '改通知排版', messageSeqs: [], source: { kind: 'fallback' } } })
+  ctx.emit('session/event', { id: 'sess-titled' }, { type: 'turn/start', data: { turn: 1 } })
+  ctx.emit('session/event', { id: 'sess-titled' }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  ctx.emit('agent/status', { agent, status: 'idle' })
+  await settle()
+
+  assert.equal(mock.requests.length, 1)
+  assert.equal(mock.requests[0].body.title, '[DSH] 办公本 · dsh-utils · 改通知排版 · 完成')
+})
+
+test('summarizeReply: one-shot completion with the markdown stripped', async () => {
+  const { summarizeReply, needsSummary } = await import('../lib/summarize.js')
+  const captured = []
+  const llm = {
+    async *stream(options) {
+      captured.push(options)
+      yield { type: 'text-delta', index: 0, text: '**整合** 3 个服务' }
+      yield { type: 'text-delta', index: 0, text: '，`health` 全绿。' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+  const out = await summarizeReply(llm, { provider: 'p', model: 'm' }, '很长的回复', { timeoutMs: 1000, maxChars: 60 })
+  assert.equal(out, '整合 3 个服务，health 全绿。')
+  assert.equal(captured.length, 1)
+  assert.equal(captured[0].provider, 'p')
+  assert.equal(captured[0].temperature, 0)
+  assert.match(captured[0].system, /Simplified Chinese/)
+  assert.equal(needsSummary('x'.repeat(10), 20), false)
+  assert.equal(needsSummary('x'.repeat(30), 20), true)
+
+  const errored = { async *stream() { yield { type: 'finish', reason: { kind: 'error', failure: { message: 'boom' } } } } }
+  assert.equal(await summarizeReply(errored, { provider: 'p', model: 'm' }, 'x', { timeoutMs: 1000, maxChars: 60 }), undefined)
+})
+
+test('an over-budget reply is summarized by the host model before sending', async (t) => {
+  const mock = await startMock()
+  t.after(() => mock.close())
+  const agent = { id: 'sess-sum', session: { header: { cwd: '/root/core' } } }
+  const longReply = '第一步先看日志，第二步改配置，第三步重启服务，第四步复查健康检查与端口。'.repeat(3)
+  const seen = []
+  const ctx = fakeContext([agent], {
+    llm: {
+      async *stream(options) {
+        seen.push(options)
+        yield { type: 'text-delta', index: 0, text: '三个服务都已部署，健康检查全绿' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    },
+  })
+  apply(ctx, {
+    enabled: true,
+    transport: 'gotify',
+    gotifyUrl: `http://127.0.0.1:${mock.port}`,
+    gotifyToken: 'gtfya.test',
+    summaryProvider: 'p',
+    summaryModel: 'm',
+    summaryChars: 40,
+    dryRun: false,
+    timeoutMs: 3000,
+  })
+
+  ctx.emit('session/event', { id: 'sess-sum' }, { type: 'turn/start', data: { turn: 1 } })
+  ctx.emit('session/event', { id: 'sess-sum' }, { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: longReply }] } } })
+  ctx.emit('session/event', { id: 'sess-sum' }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  ctx.emit('agent/status', { agent, status: 'idle' })
+  await settle(150)
+
+  assert.equal(seen.length, 1, 'the summary model is called exactly once')
+  assert.equal(mock.requests.length, 1)
+  assert.match(mock.requests[0].body.message, /> 三个服务都已部署，健康检查全绿/)
+  assert.ok(!mock.requests[0].body.message.includes('第一步'), mock.requests[0].body.message)
+})
+
+test('without an llm service the reply falls back to the plain cut', async (t) => {
+  const mock = await startMock()
+  t.after(() => mock.close())
+  const agent = { id: 'sess-cut', session: { header: { cwd: '/root/core' } } }
+  const longReply = '第一步先看日志，第二步改配置，第三步重启服务，第四步复查健康检查与端口。'.repeat(3)
+  const ctx = fakeContext([agent])
+  apply(ctx, {
+    enabled: true,
+    transport: 'gotify',
+    gotifyUrl: `http://127.0.0.1:${mock.port}`,
+    gotifyToken: 'gtfya.test',
+    summaryChars: 40,
+    dryRun: false,
+    timeoutMs: 3000,
+  })
+
+  ctx.emit('session/event', { id: 'sess-cut' }, { type: 'turn/start', data: { turn: 1 } })
+  ctx.emit('session/event', { id: 'sess-cut' }, { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: longReply }] } } })
+  ctx.emit('session/event', { id: 'sess-cut' }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  ctx.emit('agent/status', { agent, status: 'idle' })
+  await settle(150)
+
+  assert.equal(mock.requests.length, 1)
+  assert.ok(mock.requests[0].body.message.includes('…'), mock.requests[0].body.message)
 })

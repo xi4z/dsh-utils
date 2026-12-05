@@ -236,6 +236,10 @@ const NOTIFY_VALUE = {
   approvalDelayMs: 3000,
   includeSubagents: false,
   summaryChars: 120,
+  summarize: true,
+  summaryProvider: '',
+  summaryModel: '',
+  summaryTimeoutMs: 4000,
   timeoutMs: 8000,
   traceFile: '',
 }

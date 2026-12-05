@@ -7,7 +7,7 @@ DeepSeek Harness 的工具 bundle。根包 `@xi4z/dsh-utils` 只做拼装：`cor
 | utils-agents | `utils-agents` | `@xi4z/dsh-utils-utils-agents` | 技能与预设的宿主：嵌套 `SKILL.md` 发现、模型可见性开关，以及按预设管理 skills、技能仓库与 AGENTS.md |
 | 无人值守审批门控 | `dsh-approval-policy` | `@xi4z/dsh-utils-approval-policy` | 给审批请求设应答窗口，超时 fail-closed；对外发布窗口读数 |
 | QQ 审批卡片 | `dsh-approval-qq` | `@xi4z/dsh-utils-approval-qq` | 把待审批请求推成 QQ 卡片（markdown + 允许／拒绝按钮），按钮点击回填审批结论 |
-| 会话通知 | `dsh-notify` | `@xi4z/dsh-utils-notify` | 会话结束 / 等授权 / 等回答时经 Gotify 网关推送，正文固定并带设备名与「跳转至会话」公网链接 |
+| 会话通知 | `dsh-notify` | `@xi4z/dsh-utils-notify` | 会话结束 / 等授权 / 等回答时经 Gotify 网关推送 markdown 排版的固定正文（加粗字段、行内代码、回复引用块）与「跳转至会话」文字超链接 |
 | 反向代理入口 | `dsh-remote` | `@xi4z/dsh-utils-remote` | 本机回环反代：Host/Origin 改写后转发给 DSH Web，供自备隧道发布界面；desktop profile 保持原版桌面 UI 并由宿主自举首次鉴权 |
 | 浏览器界面 | `utils-ui` | `@xi4z/dsh-utils-ui` | 各宿主行的配置页 + 右侧栏 utils-agents 面板；宿主侧只有空 `apply()` |
 | 上游流失败重试 | `dsh-retry` | `@xi4z/dsh-utils-retry` | 模型流以配置的上游错误（默认 `upstream SSE stream`）结束时，在同一个 agent step 内按有界指数退避自动重试 |
@@ -474,7 +474,7 @@ tool/call      →  ask_user_question / exit_plan_mode = 挂起等人
 approval/asked →  挂起等授权
 agent/status   →  running → idle 的边沿 = 整个任务结束
                 ↓
-       渲染中文摘要（含设备名）→ POST {gotifyUrl}/message → relay → QQ
+       标题（设备 · 目录 · 会话名 · 状态）→ 回复超长时调宿主模型压一句\n        → POST {gotifyUrl}/message → relay → QQ
 ```
 
 ### 事件来源：只读会话日志
@@ -509,7 +509,11 @@ agent/status   →  running → idle 的边沿 = 整个任务结束
 | `questionDelayMs` | — | `2500` | 提问通知去抖窗口 |
 | `approvalDelayMs` | — | `3000` | 审批通知去抖窗口 |
 | `includeSubagents` | — | `false` | 子会话（subagent）也通知？ |
-| `summaryChars` | — | `120` | `{reply}` 纯文本化后截断长度 |
+| `summaryChars` | — | `120` | `{reply}` 纯文本化后的预算，也是触发模型摘要的阈值 |
+| `summarize` | — | `true` | 回复超预算时让宿主模型压成一句话；模型不可用 / 超时 / 空答案回退纯截断 |
+| `summaryProvider` | — | `''` | 摘要调用的 provider 覆盖；空 = 跟随宿主 `agentDefaultModel` 当前选择 |
+| `summaryModel` | — | `''` | 摘要调用的 model 覆盖 |
+| `summaryTimeoutMs` | — | `4000` | 单次摘要完成的预算（毫秒） |
 | `timeoutMs` | — | `8000` | 单次 HTTP 超时，失败自动重试 1 次 |
 | `dryRun` | — | `true` | 默认开：只打日志不发消息。确认配置再关 |
 | `traceFile` | — | `''` | 可选 JSONL 诊断轨迹（排障），空则不记 |
@@ -578,41 +582,48 @@ agent/status   →  running → idle 的边沿 = 整个任务结束
 
 ### 固定消息格式
 
-通知正文**不再是配置项**：`dsh-notify` 只用内置固定模板渲染，设置页也不再提供任何模板输入框。三类通知的正文固定为：
+通知正文**不再是配置项**：`dsh-notify` 只用内置固定模板渲染，设置页也不再提供任何模板输入框。
+
+第一行是标题，之后是正文（网关按「首行当标题、其余当正文」拆；`deviceInTitle: true` 时再加 `[设备名]` 前缀）：
 
 ```
-[DSH] 会话{status}
-设备: {device}
-会话: {sessionId}
-目录: {cwd}
-结果: {status}
-错误: {error}
-回复: {reply}
+[DSH] 设备 · 目录 · 会话名 · 状态
+```
+
+- `设备` = `deviceLabel`
+- `目录` = 会话工作目录的**末级目录名**，在家目录下显示 `~`（完整路径留在会话页，标题里放不下）
+- `会话名` = `session/title` 生成的会话标题；还没有标题时退回首 8 位会话 id
+- `状态` = 完成 / 出错 / 被中止 / 被阻塞；提问通知是「需要你回答」，授权通知是「需要授权」
+
+空字段整段消失，不会留下多余的 `·`。
+
+**Gotify 网关出口（默认）按 markdown 渲染**（网关转给 QQ 的是 `msg_type=2`），正文只留内容、不再重复标题里的元信息：
+
+```
+- **错误**: {error}
+
+> {reply}
 ```
 
 ```
-[DSH] 需要你回答
-设备: {device}
-会话: {sessionId}
-目录: {cwd}
-问题: {question}
-补充: {detail}
-选项: {options}
+- **问题**: {question}
+- **补充**: {detail}
+- **选项**: {options}
 ```
 
 ```
-[DSH] 需要授权
-设备: {device}
-会话: {sessionId}
-目录: {cwd}
-操作: {tool}
-原因: {reason}
+- **操作**: `{tool}`
+- **原因**: {reason}
 ```
 
-每条通知末尾统一追加一行：
+历史 OneBot 直连出口发的是纯 `text` 段，markdown 不会渲染，所以那边用不带装饰的旧模板（`错误: …` / `回复: …` 一行一个字段）。只有 `transport: gotify` 才走 markdown 模板。
+
+`{reply}` 分两步取值：先转纯文本；长度仍超过 `summaryChars` 且 `summarize: true` 时，交给宿主模型（`ctx.llm`）压成**一句话中文摘要**，路由取 `summaryProvider` / `summaryModel`，留空跟随宿主的 `agentDefaultModel`，单次预算 `summaryTimeoutMs`。模型不可用、超时、空答案一律回退到原来的截断文本——摘要只是增强，永远不会让通知丢掉。
+
+每条通知末尾统一追加一行。Gotify 出口是**文字超链接**，客户端里只显示「跳转至会话」四个字，点一下打开：
 
 ```
-跳转至会话: https://dsh.example.com/?session=session-<完整会话 id>
+[跳转至会话](https://dsh.example.com/?session=session-<完整会话 id>)
 ```
 
 链接**不在这里配置**：`dsh-notify` 在每次投递时读取 `dsh-remote` 提供的 `utilsRemote` 服务（旧版 `dsh-remote` 的 `dshRemote` 作为兼容回退，但该名字属于宿主自带的远端桥，不能由本行占用），用该行配置的 `publicUrl` 拼出 `?session=<id>`。未安装该行、反向代理未启用（`enabled: false`），或 `publicUrl` 为空、非法时，这一行整体省略，不生成死链。
@@ -628,32 +639,32 @@ agent/status   →  running → idle 的边沿 = 整个任务结束
 | `{device}` | `deviceLabel`，默认主机名 |
 | `{host}` | `deviceName`（默认 `os.hostname()`） |
 | `{sessionId}` | 会话 id 去 `session-` 前缀，取前 8 位 |
-| `{cwd}` | 会话工作目录 |
-| `{reply}` | 最后一条 assistant 文本，去 Markdown，按 `summaryChars` 截断 |
+| `{cwd}` | 会话工作目录；markdown 出口包成行内代码（反引号会被去掉，闭合不了代码段） |
+| `{tool}` | 工具名；markdown 出口包成行内代码 |
+| `{reply}` | 最后一条 assistant 文本，去 Markdown，按 `summaryChars` 截断（或模型摘要）；markdown 出口放进 `>` 引用块 |
 | `{error}` | 失败信息（仅 `error` 有值），去 Markdown，截 120 字 |
 | `{date}` / `{time}` | 本机日期 / 时间 |
 
 提问通知额外使用 `{question}` / `{detail}` / `{options}`。审批通知额外使用 `{tool}` / `{reason}`。
 
-`{reply}` / `{error}` / 审批 `{reason}` 先转**纯文本**：代码块整段丢；行内代码留文字；标题/列表符号/表格竖线/加粗斜体/链接语法全去；连续空白压一个空格。`session_id` 这类下划线标识符不受影响。
+`{reply}` / `{error}` / 审批 `{reason}` 先转**纯文本**：代码块整段丢；行内代码留文字；标题/列表符号/表格竖线/加粗斜体/链接语法全去；连续空白压一个空格。`session_id` 这类下划线标识符不受影响。所以模型输出里带的 markdown 不会漏进模板、破坏排版。
 
-两条替换规则：
+三条替换规则：
 
-- **值为空的行整行删**。`completed` 时「错误: {error}」自动消失。
+- **值为空的行整行删**：`completed` 时 `错误` 整行消失；markdown 出口下连 `- ` 项目符号一起删，空的 `>` 引用行也删。
 - **不认识的占位符原样保留**，方便发现拼写错误。
+- **标题里的空字段也整段删**：没有设备名时不会出现 `[DSH] · core · …` 这种双分隔符。
 
-效果：
+效果（Gotify 出口，QQ 里实际就是这么滚的）：
 
 ```
-[DSH] 会话完成
-设备: 办公本
-会话: 878e75f4
-目录: /root/core
-结果: 完成
-回复: 部署完成，3 个服务均已健康
-跳转至会话: https://dsh.example.com/?session=session-878e75f4-...
+[DSH] 办公本 · dsh-utils · 通知改 markdown · 完成
+> 三个服务都已部署，健康检查全绿
+
+[跳转至会话](https://dsh.example.com/?session=session-878e75f4-...)
 ```
 
+标题被网关加粗、回复是一行引用、末行只剩四个字可点，整串公网地址不会摊在消息里。
 ### 出口（Gotify 网关）
 
 网关收 `POST {gotifyUrl}/message`，body `{title, message, priority}`，鉴权 `X-Gotify-Key`。正文按「首行当标题、其余当正文」拆，relay 再拼回「标题 + 换行 + 正文」。

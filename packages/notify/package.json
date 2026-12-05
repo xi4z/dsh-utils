@@ -1,6 +1,6 @@
 {
   "name": "@xi4z/dsh-utils-notify",
-  "version": "1.2.3",
+  "version": "1.3.0",
   "description": "dsh-utils component: turn-end / approval / question notifications through a Gotify gateway, tagged with the device name.",
   "license": "MIT",
   "author": "xi4z",
@@ -46,7 +46,8 @@
     "@deepseek-ai/cordis": "4.1.0",
     "@deepseek-ai/dsh-agent": "0.2.2-rc.2",
     "@types/node": "^24.0.0",
-    "typescript": "~5.9.0"
+    "typescript": "~5.9.0",
+    "@deepseek-ai/dsh-llm": "0.2.2-rc.2"
   },
   "publishConfig": {
     "access": "public"

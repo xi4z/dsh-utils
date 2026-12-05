@@ -34,7 +34,15 @@
  * `dsh-utils` bundle wiring added. The message body is deliberately **not**
  * configurable: every notification uses the fixed templates below. Every
  * message ends with a `跳转至会话` link when the `dsh-remote` row exposes a
- * usable `publicUrl` (the reverse-proxy entry publishes the UI). `gotifyToken`
+ * usable `publicUrl` (the reverse-proxy entry publishes the UI).
+ *
+ * The first line is the title — `[DSH] 设备 · 目录 · 会话名 · 状态` — and the
+ * body only carries content: on the Gotify outlet it is markdown (bold bullet
+ * labels, the assistant reply as a blockquote, the link as `[跳转至会话](url)`,
+ * since the gateway relays QQ `msg_type=2`); the legacy OneBot outlet keeps the
+ * undecorated plain templates. An over-budget reply is condensed into one
+ * sentence by the host model (`ctx.llm`) before rendering, and every failure
+ * falls back to the plain cut. `gotifyToken`
  * is the one deliberate exception: an explicit write-only secret
  * (`role('secret')`), never expanded from the environment.
  *
@@ -74,13 +82,17 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     deviceName: z<string, string, "volatile-defined">;
     deviceLabel: z<string, string, "volatile-defined">;
     deviceInTitle: z<boolean, boolean, "volatile-defined">;
-    notifyOnReasons: z<NoInfer<("completed" | "error" | "aborted" | "blocked")[]>, NoInfer<("completed" | "error" | "aborted" | "blocked")[]>, "volatile-defined">;
+    notifyOnReasons: z<NoInfer<("aborted" | "error" | "completed" | "blocked")[]>, NoInfer<("aborted" | "error" | "completed" | "blocked")[]>, "volatile-defined">;
     notifyOnApproval: z<boolean, boolean, "volatile-defined">;
     notifyOnQuestion: z<boolean, boolean, "volatile-defined">;
     questionDelayMs: z<number, number, "volatile-defined">;
     approvalDelayMs: z<number, number, "volatile-defined">;
     includeSubagents: z<boolean, boolean, "volatile-defined">;
     summaryChars: z<number, number, "volatile-defined">;
+    summarize: z<boolean, boolean, "volatile-defined">;
+    summaryProvider: z<string, string, "volatile-defined">;
+    summaryModel: z<string, string, "volatile-defined">;
+    summaryTimeoutMs: z<number, number, "volatile-defined">;
     timeoutMs: z<number, number, "volatile-defined">;
     dryRun: z<boolean, boolean, "volatile-defined">;
     traceFile: z<string, string, "volatile-defined">;
@@ -99,13 +111,17 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     deviceName: z<string, string, "volatile-defined">;
     deviceLabel: z<string, string, "volatile-defined">;
     deviceInTitle: z<boolean, boolean, "volatile-defined">;
-    notifyOnReasons: z<NoInfer<("completed" | "error" | "aborted" | "blocked")[]>, NoInfer<("completed" | "error" | "aborted" | "blocked")[]>, "volatile-defined">;
+    notifyOnReasons: z<NoInfer<("aborted" | "error" | "completed" | "blocked")[]>, NoInfer<("aborted" | "error" | "completed" | "blocked")[]>, "volatile-defined">;
     notifyOnApproval: z<boolean, boolean, "volatile-defined">;
     notifyOnQuestion: z<boolean, boolean, "volatile-defined">;
     questionDelayMs: z<number, number, "volatile-defined">;
     approvalDelayMs: z<number, number, "volatile-defined">;
     includeSubagents: z<boolean, boolean, "volatile-defined">;
     summaryChars: z<number, number, "volatile-defined">;
+    summarize: z<boolean, boolean, "volatile-defined">;
+    summaryProvider: z<string, string, "volatile-defined">;
+    summaryModel: z<string, string, "volatile-defined">;
+    summaryTimeoutMs: z<number, number, "volatile-defined">;
     timeoutMs: z<number, number, "volatile-defined">;
     dryRun: z<boolean, boolean, "volatile-defined">;
     traceFile: z<string, string, "volatile-defined">;
@@ -139,6 +155,10 @@ export interface NotifyConfig {
     readonly approvalDelayMs?: MaybeRef<number>;
     readonly includeSubagents?: MaybeRef<boolean>;
     readonly summaryChars?: MaybeRef<number>;
+    readonly summarize?: MaybeRef<boolean>;
+    readonly summaryProvider?: MaybeRef<string>;
+    readonly summaryModel?: MaybeRef<string>;
+    readonly summaryTimeoutMs?: MaybeRef<number>;
     readonly timeoutMs?: MaybeRef<number>;
     readonly dryRun?: MaybeRef<boolean>;
     readonly traceFile?: MaybeRef<string>;
@@ -166,6 +186,10 @@ interface Options {
     approvalDelayMs: number;
     includeSubagents: boolean;
     summaryChars: number;
+    summarize: boolean;
+    summaryProvider: string;
+    summaryModel: string;
+    summaryTimeoutMs: number;
     timeoutMs: number;
     dryRun: boolean;
     traceFile: string;
@@ -242,65 +266,125 @@ export declare function parseQuestions(raw: unknown): ParsedQuestion[];
 /** Parse `exit_plan_mode` tool arguments into the reviewed plan text. */
 export declare function parsePlan(raw: unknown): string | undefined;
 /**
- * Fill a template. A line containing only a label whose value is empty
- * (`目录: ` / `回复: `) is dropped, so one template serves every outcome.
+ * Fill a template. A line left with nothing but its label (`目录: ` / `回复: `)
+ * or an empty blockquote marker (`>`) is dropped, so one template serves every
+ * outcome without hand-written conditionals.
  */
 export declare function fill(template: string, values: Readonly<Record<string, unknown>>): string;
-/** Default turn-end template. */
+/**
+ * Last folder name of the working directory, `~` when the session sits in the
+ * home directory. The title shows this instead of the full path: the title is a
+ * bold one-liner, and `/root/core/projects/dsh-utils` would wrap it.
+ */
+export declare function dirNameOf(cwd?: string): string;
+/** Fixed prefix of every notification title. */
+export declare const TITLE_PREFIX = "[DSH]";
+/**
+ * The one-line title: `[DSH] · 设备 · 目录 · 会话名 · 状态`. Empty parts are
+ * dropped, so a session without a generated title still reads cleanly and no
+ * separator dangles.
+ */
+export declare function noticeTitle(parts: ReadonlyArray<string | undefined>): string;
+/** Headline the question notification puts in the title. */
+export declare const TITLE_QUESTION = "\u9700\u8981\u4F60\u56DE\u7B54";
+/** Headline the approval notification puts in the title. */
+export declare const TITLE_APPROVAL = "\u9700\u8981\u6388\u6743";
+/**
+ * Body templates. The title line is not part of them any more: the renderers
+ * compose `noticeTitle(...)` plus the body, and the gateway takes the first
+ * line of the payload as the message title. Each field appears once — in the
+ * title for metadata, in the body for content.
+ */
+/** Turn-end body for plain outlets (legacy OneBot). */
 export declare const DEFAULT_TEMPLATE: string;
-/** Default question template. */
+/** Question body for plain outlets. */
 export declare const DEFAULT_QUESTION_TEMPLATE: string;
-/** Default approval template. */
+/** Approval body for plain outlets. */
 export declare const DEFAULT_APPROVAL_TEMPLATE: string;
+/** Turn-end body for markdown outlets. */
+export declare const DEFAULT_MARKDOWN_TEMPLATE: string;
+/** Question body for markdown outlets. */
+export declare const DEFAULT_MARKDOWN_QUESTION_TEMPLATE: string;
+/** Approval body for markdown outlets. */
+export declare const DEFAULT_MARKDOWN_APPROVAL_TEMPLATE: string;
 /** Fixed label of the deep-link line appended to every notification. */
 export declare const SESSION_LINK_LABEL = "\u8DF3\u8F6C\u81F3\u4F1A\u8BDD";
 /**
  * Append the fixed `跳转至会话` line when the reverse-proxy component resolved
  * a public session URL. Without a usable public URL the line is omitted rather
  * than emitting a dead link.
+ *
+ * `markdown` renders the label as the hyperlink text (`[跳转至会话](url)`) so a
+ * markdown outlet shows a short clickable link instead of a wrapped raw URL.
+ * The plain form keeps `跳转至会话: url` for text-only outlets (legacy OneBot).
  */
-export declare function withSessionLink(body: string, sessionUrl?: string): string;
+export declare function withSessionLink(body: string, sessionUrl?: string, markdown?: boolean): string;
+/**
+ * Whether this outlet renders markdown. The Gotify gateway relays to QQ as
+ * `msg_type=2` markdown, so bullets, bold labels, inline code and `[文字](url)`
+ * all render; the legacy OneBot outlet sends a plain `text` segment, where the
+ * syntax would show up literally.
+ */
+export declare function isMarkdownOutlet(transport: string): boolean;
+/**
+ * Inline code span for an id / path / tool name. Backticks are stripped so the
+ * value cannot close the span, and an empty value stays empty so its label line
+ * is dropped by {@link fill} instead of leaving a bare `` pair.
+ */
+export declare function inlineCode(value: unknown): string;
 /** Inputs for a turn-end message. */
 export interface TurnMessageInput {
     readonly sessionId: unknown;
     readonly cwd?: string;
+    /** Generated session title (session/title); falls back to the short id. */
+    readonly sessionName?: string;
     readonly reason?: string;
     readonly error?: string;
     readonly reply?: string;
     readonly summaryChars?: number;
     /** Public deep link to this Session; omitted when dsh-remote has no publicUrl. */
     readonly sessionUrl?: string;
+    /** Render the body as markdown; the Gotify outlet relays QQ markdown. */
+    readonly markdown?: boolean;
     readonly device?: string;
     readonly host?: string;
 }
-/** Compact body of a turn-completion message (fixed template). */
+/** One finished turn as a gateway message: `title` line plus body. */
 export declare function renderMessage(input: TurnMessageInput): string;
 /** Inputs for a question-request message. */
 export interface QuestionMessageInput {
     readonly sessionId: unknown;
     readonly cwd?: string;
+    /** Generated session title (session/title); falls back to the short id. */
+    readonly sessionName?: string;
     readonly question?: string;
     readonly detail?: string;
     readonly options?: string;
     /** Public deep link to this Session; omitted when dsh-remote has no publicUrl. */
     readonly sessionUrl?: string;
+    /** Render the body as markdown; the Gotify outlet relays QQ markdown. */
+    readonly markdown?: boolean;
     readonly device?: string;
     readonly host?: string;
 }
-/** Compact body of a question-request message (fixed template). */
+/** One pending question as a gateway message. */
 export declare function renderQuestionMessage(input: QuestionMessageInput): string;
 /** Inputs for an approval-request message. */
 export interface ApprovalMessageInput {
     readonly sessionId: unknown;
     readonly cwd?: string;
+    /** Generated session title (session/title); falls back to the short id. */
+    readonly sessionName?: string;
     readonly toolName?: string;
     readonly reason?: string;
     /** Public deep link to this Session; omitted when dsh-remote has no publicUrl. */
     readonly sessionUrl?: string;
+    /** Render the body as markdown; the Gotify outlet relays QQ markdown. */
+    readonly markdown?: boolean;
     readonly device?: string;
     readonly host?: string;
 }
-/** Compact body of an approval-request message (fixed template). */
+/** One pending approval as a gateway message. */
 export declare function renderApprovalMessage(input: ApprovalMessageInput): string;
 /** The OneBot endpoint slice `callAction` needs. */
 export interface OneBotEndpoint {

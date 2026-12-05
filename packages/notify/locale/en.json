@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Session notifications",
-    "description": "Pushes a fixed-format, device-tagged message through a Gotify gateway when a turn ends or the agent is blocked on an approval or a question, with a public 'jump to session' link."
+    "description": "Pushes a fixed-format, device-tagged message through a Gotify gateway when a turn ends or the agent is blocked on an approval or a question, with a fixed '[DSH] device · folder · session · status' title, a markdown body whose reply is condensed by the host model when long, and a 'jump to session' text hyperlink."
   }
 }

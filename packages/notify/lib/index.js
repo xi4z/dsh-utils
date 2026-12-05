@@ -34,15 +34,25 @@
  * `dsh-utils` bundle wiring added. The message body is deliberately **not**
  * configurable: every notification uses the fixed templates below. Every
  * message ends with a `跳转至会话` link when the `dsh-remote` row exposes a
- * usable `publicUrl` (the reverse-proxy entry publishes the UI). `gotifyToken`
+ * usable `publicUrl` (the reverse-proxy entry publishes the UI).
+ *
+ * The first line is the title — `[DSH] 设备 · 目录 · 会话名 · 状态` — and the
+ * body only carries content: on the Gotify outlet it is markdown (bold bullet
+ * labels, the assistant reply as a blockquote, the link as `[跳转至会话](url)`,
+ * since the gateway relays QQ `msg_type=2`); the legacy OneBot outlet keeps the
+ * undecorated plain templates. An over-budget reply is condensed into one
+ * sentence by the host model (`ctx.llm`) before rendering, and every failure
+ * falls back to the plain cut. `gotifyToken`
  * is the one deliberate exception: an explicit write-only secret
  * (`role('secret')`), never expanded from the environment.
  *
  * @module dsh-utils/notify
  */
 import { appendFileSync } from 'node:fs';
-import { hostname } from 'node:os';
+import { homedir, hostname } from 'node:os';
+import { basename } from 'node:path';
 import z from '@deepseek-ai/schemastery';
+import { needsSummary, summarizeReply } from './summarize.js';
 export const name = 'dsh-notify';
 /** Turn-end reasons a deployment may subscribe to. */
 export const NOTIFY_REASONS = ['completed', 'error', 'aborted', 'blocked'];
@@ -76,6 +86,11 @@ const DEFAULTS = {
     approvalDelayMs: 3000,
     includeSubagents: false,
     summaryChars: 120,
+    /** 回复超预算时让宿主模型压成一句；失败回退纯截断。 */
+    summarize: true,
+    summaryProvider: '',
+    summaryModel: '',
+    summaryTimeoutMs: 4000,
     timeoutMs: 8000,
     /** 默认只记日志不发消息：确认配置无误后再关。 */
     dryRun: true,
@@ -125,6 +140,10 @@ export const Config = z.object({
     approvalDelayMs: z.natural().default(DEFAULTS.approvalDelayMs).description('Approval debounce; an automatic decision inside it suppresses the push.').volatile(),
     includeSubagents: z.boolean().default(DEFAULTS.includeSubagents).description('Also notify sessions whose header.origin is subagent.').volatile(),
     summaryChars: z.natural().default(DEFAULTS.summaryChars).description('Plain-text budget for {reply}.').volatile(),
+    summarize: z.boolean().default(DEFAULTS.summarize).description('Condense an over-budget {reply} with the host model; a failure keeps the plain cut.').volatile(),
+    summaryProvider: z.string().default(DEFAULTS.summaryProvider).description('Provider override for the summary call; empty = the host agentDefaultModel route.').volatile(),
+    summaryModel: z.string().default(DEFAULTS.summaryModel).description('Model override for the summary call; empty = the host agentDefaultModel route.').volatile(),
+    summaryTimeoutMs: z.natural().min(200).default(DEFAULTS.summaryTimeoutMs).description('Budget for one summary completion.').volatile(),
     timeoutMs: z.natural().min(100).default(DEFAULTS.timeoutMs).description('Single HTTP timeout; one retry follows.').volatile(),
     dryRun: z.boolean().default(DEFAULTS.dryRun).description('Log the payload instead of sending it.').volatile(),
     traceFile: z.string().default(DEFAULTS.traceFile).description('Optional JSONL diagnostics file.').volatile(),
@@ -358,6 +377,10 @@ export function normalizeOptions(config) {
         approvalDelayMs: num(value('approvalDelayMs'), DEFAULTS.approvalDelayMs),
         includeSubagents: bool(value('includeSubagents'), DEFAULTS.includeSubagents),
         summaryChars: num(value('summaryChars'), DEFAULTS.summaryChars, 1),
+        summarize: bool(value('summarize'), DEFAULTS.summarize),
+        summaryProvider: str(value('summaryProvider'), DEFAULTS.summaryProvider),
+        summaryModel: str(value('summaryModel'), DEFAULTS.summaryModel),
+        summaryTimeoutMs: num(value('summaryTimeoutMs'), DEFAULTS.summaryTimeoutMs, 200),
         timeoutMs: num(value('timeoutMs'), DEFAULTS.timeoutMs, 1),
         dryRun: bool(value('dryRun'), DEFAULTS.dryRun),
         traceFile: str(value('traceFile'), DEFAULTS.traceFile),
@@ -526,15 +549,16 @@ export function parsePlan(raw) {
 /** Placeholder syntax: `{name}`. Unknown placeholders are left untouched. */
 const PLACEHOLDER = /\{([a-zA-Z][a-zA-Z0-9_]*)\}/g;
 /**
- * Fill a template. A line containing only a label whose value is empty
- * (`目录: ` / `回复: `) is dropped, so one template serves every outcome.
+ * Fill a template. A line left with nothing but its label (`目录: ` / `回复: `)
+ * or an empty blockquote marker (`>`) is dropped, so one template serves every
+ * outcome without hand-written conditionals.
  */
 export function fill(template, values) {
     return String(template)
         .replace(PLACEHOLDER, (whole, key) => (Object.hasOwn(values, key) ? String(values[key] ?? '') : whole))
         .split('\n')
         .map((line) => line.replace(/[ \t]+$/, ''))
-        .filter((line) => !/^[^:：]*[:：]$/.test(line))
+        .filter((line) => !/^[^:：]*[:：]$/.test(line) && !/^>\s*$/.test(line))
         .join('\n')
         .trim();
 }
@@ -547,34 +571,74 @@ function stamp() {
         time: `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`,
     };
 }
-/** Default turn-end template. */
+/**
+ * Last folder name of the working directory, `~` when the session sits in the
+ * home directory. The title shows this instead of the full path: the title is a
+ * bold one-liner, and `/root/core/projects/dsh-utils` would wrap it.
+ */
+export function dirNameOf(cwd) {
+    const value = typeof cwd === 'string' ? cwd.trim() : '';
+    if (value === '')
+        return '';
+    if (value === homedir())
+        return '~';
+    return basename(value) || value;
+}
+/** Fixed prefix of every notification title. */
+export const TITLE_PREFIX = '[DSH]';
+/**
+ * The one-line title: `[DSH] · 设备 · 目录 · 会话名 · 状态`. Empty parts are
+ * dropped, so a session without a generated title still reads cleanly and no
+ * separator dangles.
+ */
+export function noticeTitle(parts) {
+    const rest = parts
+        .map((part) => (typeof part === 'string' ? part.trim() : ''))
+        .filter((part) => part !== '');
+    return rest.length === 0 ? TITLE_PREFIX : `${TITLE_PREFIX} ${rest.join(' · ')}`;
+}
+/** Headline the question notification puts in the title. */
+export const TITLE_QUESTION = '需要你回答';
+/** Headline the approval notification puts in the title. */
+export const TITLE_APPROVAL = '需要授权';
+/**
+ * Body templates. The title line is not part of them any more: the renderers
+ * compose `noticeTitle(...)` plus the body, and the gateway takes the first
+ * line of the payload as the message title. Each field appears once — in the
+ * title for metadata, in the body for content.
+ */
+/** Turn-end body for plain outlets (legacy OneBot). */
 export const DEFAULT_TEMPLATE = [
-    '[DSH] 会话{status}',
-    '设备: {device}',
-    '会话: {sessionId}',
-    '目录: {cwd}',
-    '结果: {status}',
     '错误: {error}',
     '回复: {reply}',
 ].join('\n');
-/** Default question template. */
+/** Question body for plain outlets. */
 export const DEFAULT_QUESTION_TEMPLATE = [
-    '[DSH] 需要你回答',
-    '设备: {device}',
-    '会话: {sessionId}',
-    '目录: {cwd}',
     '问题: {question}',
     '补充: {detail}',
     '选项: {options}',
 ].join('\n');
-/** Default approval template. */
+/** Approval body for plain outlets. */
 export const DEFAULT_APPROVAL_TEMPLATE = [
-    '[DSH] 需要授权',
-    '设备: {device}',
-    '会话: {sessionId}',
-    '目录: {cwd}',
     '操作: {tool}',
     '原因: {reason}',
+].join('\n');
+/** Turn-end body for markdown outlets. */
+export const DEFAULT_MARKDOWN_TEMPLATE = [
+    '- **错误**: {error}',
+    '',
+    '> {reply}',
+].join('\n');
+/** Question body for markdown outlets. */
+export const DEFAULT_MARKDOWN_QUESTION_TEMPLATE = [
+    '- **问题**: {question}',
+    '- **补充**: {detail}',
+    '- **选项**: {options}',
+].join('\n');
+/** Approval body for markdown outlets. */
+export const DEFAULT_MARKDOWN_APPROVAL_TEMPLATE = [
+    '- **操作**: {tool}',
+    '- **原因**: {reason}',
 ].join('\n');
 /** Fixed label of the deep-link line appended to every notification. */
 export const SESSION_LINK_LABEL = '跳转至会话';
@@ -582,17 +646,49 @@ export const SESSION_LINK_LABEL = '跳转至会话';
  * Append the fixed `跳转至会话` line when the reverse-proxy component resolved
  * a public session URL. Without a usable public URL the line is omitted rather
  * than emitting a dead link.
+ *
+ * `markdown` renders the label as the hyperlink text (`[跳转至会话](url)`) so a
+ * markdown outlet shows a short clickable link instead of a wrapped raw URL.
+ * The plain form keeps `跳转至会话: url` for text-only outlets (legacy OneBot).
  */
-export function withSessionLink(body, sessionUrl) {
+export function withSessionLink(body, sessionUrl, markdown = false) {
     const url = typeof sessionUrl === 'string' ? sessionUrl.trim() : '';
-    return url === '' ? body : `${body}\n${SESSION_LINK_LABEL}: ${url}`;
+    if (url === '')
+        return body;
+    // Markdown gets its own paragraph so QQ does not glue the link onto the
+    // blockquote / list above it; plain text stays tight at one line per field.
+    return markdown
+        ? `${body}\n\n[${SESSION_LINK_LABEL}](${url})`
+        : `${body}\n${SESSION_LINK_LABEL}: ${url}`;
 }
-/** Compact body of a turn-completion message (fixed template). */
+/**
+ * Whether this outlet renders markdown. The Gotify gateway relays to QQ as
+ * `msg_type=2` markdown, so bullets, bold labels, inline code and `[文字](url)`
+ * all render; the legacy OneBot outlet sends a plain `text` segment, where the
+ * syntax would show up literally.
+ */
+export function isMarkdownOutlet(transport) {
+    return transport === 'gotify';
+}
+/**
+ * Inline code span for an id / path / tool name. Backticks are stripped so the
+ * value cannot close the span, and an empty value stays empty so its label line
+ * is dropped by {@link fill} instead of leaving a bare `` pair.
+ */
+export function inlineCode(value) {
+    const text = String(value ?? '').replace(/`/g, '').trim();
+    return text === '' ? '' : `\`${text}\``;
+}
+/** One finished turn as a gateway message: `title` line plus body. */
 export function renderMessage(input) {
+    const markdown = input.markdown === true;
+    const shortId = String(input.sessionId).replace(/^session-/, '').slice(0, 8);
+    const cwd = input.cwd ?? '';
+    const status = REASON_LABEL[input.reason ?? ''] ?? String(input.reason ?? '');
     const values = {
-        sessionId: String(input.sessionId).replace(/^session-/, '').slice(0, 8),
-        cwd: input.cwd ?? '',
-        status: REASON_LABEL[input.reason ?? ''] ?? String(input.reason ?? ''),
+        sessionId: markdown ? inlineCode(shortId) : shortId,
+        cwd: markdown ? inlineCode(cwd) : cwd,
+        status,
         kind: input.reason ?? '',
         reply: plain(input.reply, input.summaryChars ?? 120),
         error: plain(input.error, 120),
@@ -600,14 +696,18 @@ export function renderMessage(input) {
         host: input.host ?? input.device ?? '',
         ...stamp(),
     };
-    const body = fill(DEFAULT_TEMPLATE, values) || `[DSH] 会话${values.status}`;
-    return withSessionLink(body, input.sessionUrl);
+    const title = noticeTitle([input.device, dirNameOf(cwd), input.sessionName || shortId, status]);
+    const body = fill(markdown ? DEFAULT_MARKDOWN_TEMPLATE : DEFAULT_TEMPLATE, values);
+    return withSessionLink([title, body].filter((part) => part !== '').join('\n'), input.sessionUrl, markdown);
 }
-/** Compact body of a question-request message (fixed template). */
+/** One pending question as a gateway message. */
 export function renderQuestionMessage(input) {
+    const markdown = input.markdown === true;
+    const shortId = String(input.sessionId).replace(/^session-/, '').slice(0, 8);
+    const cwd = input.cwd ?? '';
     const values = {
-        sessionId: String(input.sessionId).replace(/^session-/, '').slice(0, 8),
-        cwd: input.cwd ?? '',
+        sessionId: markdown ? inlineCode(shortId) : shortId,
+        cwd: markdown ? inlineCode(cwd) : cwd,
         question: plain(input.question, 200),
         detail: plain(input.detail, 160),
         options: plain(input.options, 160),
@@ -615,22 +715,28 @@ export function renderQuestionMessage(input) {
         host: input.host ?? input.device ?? '',
         ...stamp(),
     };
-    const body = fill(DEFAULT_QUESTION_TEMPLATE, values) || '[DSH] 需要你回答';
-    return withSessionLink(body, input.sessionUrl);
+    const title = noticeTitle([input.device, dirNameOf(cwd), input.sessionName || shortId, TITLE_QUESTION]);
+    const body = fill(markdown ? DEFAULT_MARKDOWN_QUESTION_TEMPLATE : DEFAULT_QUESTION_TEMPLATE, values);
+    return withSessionLink([title, body].filter((part) => part !== '').join('\n'), input.sessionUrl, markdown);
 }
-/** Compact body of an approval-request message (fixed template). */
+/** One pending approval as a gateway message. */
 export function renderApprovalMessage(input) {
+    const markdown = input.markdown === true;
+    const shortId = String(input.sessionId).replace(/^session-/, '').slice(0, 8);
+    const cwd = input.cwd ?? '';
+    const tool = input.toolName ?? '';
     const values = {
-        sessionId: String(input.sessionId).replace(/^session-/, '').slice(0, 8),
-        cwd: input.cwd ?? '',
-        tool: input.toolName ?? '',
+        sessionId: markdown ? inlineCode(shortId) : shortId,
+        cwd: markdown ? inlineCode(cwd) : cwd,
+        tool: markdown ? inlineCode(tool) : tool,
         reason: plain(input.reason, 200),
         device: input.device ?? '',
         host: input.host ?? input.device ?? '',
         ...stamp(),
     };
-    const body = fill(DEFAULT_APPROVAL_TEMPLATE, values) || '[DSH] 需要授权';
-    return withSessionLink(body, input.sessionUrl);
+    const title = noticeTitle([input.device, dirNameOf(cwd), input.sessionName || shortId, TITLE_APPROVAL]);
+    const body = fill(markdown ? DEFAULT_MARKDOWN_APPROVAL_TEMPLATE : DEFAULT_APPROVAL_TEMPLATE, values);
+    return withSessionLink([title, body].filter((part) => part !== '').join('\n'), input.sessionUrl, markdown);
 }
 /** Build a trace sink that appends JSONL to `file` (read live, so the setting is hot). */
 function makeTrace(file) {
@@ -809,6 +915,8 @@ function errorMessage(error) {
 }
 /** How many sessions keep a turn record before the oldest is dropped. */
 const MAX_TRACKED_SESSIONS = 500;
+/** How much of a reply the summary model gets to see. */
+const SUMMARY_INPUT_CHARS = 4000;
 /**
  * Service names that may carry the public-link row, in priority order.
  *
@@ -857,7 +965,7 @@ export function apply(ctx, config = {}) {
         .map((target) => target.name)
         .join(',') || '<none>';
     logger.info(`dsh-notify: active (device=${initial.deviceLabel}, transport=${initial.transport}, targets=${targetSummary}, `
-        + `reasons=${initial.notifyOnReasons.join(',')}, approval=${initial.notifyOnApproval}, dryRun=${initial.dryRun})`);
+        + `reasons=${initial.notifyOnReasons.join(',')}, approval=${initial.notifyOnApproval}, summarize=${initial.summarize}, dryRun=${initial.dryRun})`);
     // Surface a repairable or unusable token at activation instead of waiting for
     // the first notification to fail with an opaque error.
     if (initial.transport === 'gotify') {
@@ -899,7 +1007,7 @@ export function apply(ctx, config = {}) {
                 if (oldest !== undefined)
                     turns.delete(oldest);
             }
-            current = { turn: undefined, reason: undefined, error: undefined, reply: '', notified: false };
+            current = { turn: undefined, reason: undefined, error: undefined, reply: '', notified: false, sessionName: '' };
             turns.set(id, current);
         }
         return current;
@@ -927,6 +1035,81 @@ export function apply(ctx, config = {}) {
             pending.delete(key);
         }
     };
+    /** Host model runtime used to condense an over-budget reply. */
+    const llmService = () => {
+        const get = ctx.get;
+        const llm = get?.call(ctx, 'llm');
+        return llm && typeof llm.stream === 'function' ? llm : undefined;
+    };
+    /** Provider/model for the summary call: the explicit override, else the host route. */
+    const summaryRoute = (cfg) => {
+        if (cfg.summaryProvider !== '' && cfg.summaryModel !== '') {
+            return { provider: cfg.summaryProvider, model: cfg.summaryModel };
+        }
+        try {
+            const get = ctx.get;
+            const selection = get?.call(ctx, 'agentDefaultModel')?.currentSelection?.();
+            if (typeof selection?.provider === 'string' && typeof selection.model === 'string'
+                && selection.provider !== '' && selection.model !== '') {
+                return { provider: selection.provider, model: selection.model };
+            }
+        }
+        catch {
+            // A missing or projecting service is not fatal: keep the truncated reply.
+        }
+        return undefined;
+    };
+    /** One summary attempt; every failure keeps the caller's truncated reply. */
+    const summarize = async (cfg, text) => {
+        const llm = llmService();
+        if (!llm) {
+            trace('summary', { mode: 'skip', why: 'no llm service' });
+            return undefined;
+        }
+        const route = summaryRoute(cfg);
+        if (!route) {
+            trace('summary', { mode: 'skip', why: 'no model route' });
+            return undefined;
+        }
+        try {
+            const summary = await summarizeReply(llm, route, text, {
+                timeoutMs: cfg.summaryTimeoutMs,
+                maxChars: cfg.summaryChars,
+                inputChars: SUMMARY_INPUT_CHARS,
+            });
+            trace('summary', { mode: summary ? 'ok' : 'empty', provider: route.provider, model: route.model });
+            return summary;
+        }
+        catch (error) {
+            trace('summary', { mode: 'fail', error: errorMessage(error) });
+            return undefined;
+        }
+    };
+    /** The `{reply}` value: a one-sentence summary when the text is over budget. */
+    const replyFor = async (cfg, reply) => {
+        const full = plain(reply, SUMMARY_INPUT_CHARS);
+        if (!cfg.summarize || !needsSummary(full, cfg.summaryChars))
+            return plain(reply, cfg.summaryChars);
+        return (await summarize(cfg, full)) ?? plain(reply, cfg.summaryChars);
+    };
+    /** Render and deliver one finished turn; the summary call happens here. */
+    const notifyTurn = async (agent, state, cfg) => {
+        const reply = await replyFor(cfg, state.reply);
+        const payloadText = renderMessage({
+            sessionId: agent.id,
+            cwd: agent.session?.header?.cwd,
+            sessionName: state.sessionName,
+            reason: state.reason,
+            error: state.error,
+            reply,
+            summaryChars: cfg.summaryChars,
+            sessionUrl: remoteSessionUrl(ctx, agent.id),
+            markdown: isMarkdownOutlet(cfg.transport),
+            device: cfg.deviceLabel,
+            host: cfg.deviceName,
+        });
+        await deliver(ctx, cfg, payloadText, trace);
+    };
     const onSessionEvent = (session, event) => {
         const cfg = read();
         if (!cfg.enabled)
@@ -937,7 +1120,19 @@ export function apply(ctx, config = {}) {
         const data = (event.data ?? event);
         switch (event.type) {
             case 'turn/start':
-                turns.set(id, { turn: data.turn, reason: undefined, error: undefined, reply: '', notified: false });
+                // The generated title outlives one turn: only a brand-new session starts
+                // without one.
+                turns.set(id, {
+                    turn: data.turn,
+                    reason: undefined,
+                    error: undefined,
+                    reply: '',
+                    notified: false,
+                    sessionName: turns.get(id)?.sessionName ?? '',
+                });
+                break;
+            case 'session/title':
+                stateOf(id).sessionName = String(data.title ?? '').trim();
                 break;
             case 'assistant/message':
                 stateOf(id).reply = textOf(data.message?.content);
@@ -968,6 +1163,8 @@ export function apply(ctx, config = {}) {
                             detail: questions[0]?.detail,
                             options: (questions[0]?.options ?? []).join(' / '),
                             sessionUrl: remoteSessionUrl(ctx, id),
+                            sessionName: stateOf(id).sessionName,
+                            markdown: isMarkdownOutlet(cfg.transport),
                             device: cfg.deviceLabel,
                             host: cfg.deviceName,
                         });
@@ -981,6 +1178,8 @@ export function apply(ctx, config = {}) {
                         question: '计划已提交，等待你确认',
                         detail: parsePlan(data.arguments),
                         sessionUrl: remoteSessionUrl(ctx, id),
+                        sessionName: stateOf(id).sessionName,
+                        markdown: isMarkdownOutlet(cfg.transport),
                         device: cfg.deviceLabel,
                         host: cfg.deviceName,
                     }));
@@ -1009,6 +1208,8 @@ export function apply(ctx, config = {}) {
                     toolName: typeof data.toolName === 'string' ? data.toolName : undefined,
                     reason: typeof data.reason === 'string' ? data.reason : undefined,
                     sessionUrl: remoteSessionUrl(ctx, id),
+                    sessionName: stateOf(id).sessionName,
+                    markdown: isMarkdownOutlet(cfg.transport),
                     device: cfg.deviceLabel,
                     host: cfg.deviceName,
                 }));
@@ -1053,18 +1254,11 @@ export function apply(ctx, config = {}) {
         if (!cfg.notifyOnReasons.includes(state.reason))
             return;
         state.notified = true;
-        const payloadText = renderMessage({
-            sessionId: agent.id,
-            cwd: agent.session?.header?.cwd,
-            reason: state.reason,
-            error: state.error,
-            reply: state.reply,
-            summaryChars: cfg.summaryChars,
-            sessionUrl: remoteSessionUrl(ctx, agent.id),
-            device: cfg.deviceLabel,
-            host: cfg.deviceName,
+        // The summary call is async; a slow or missing model must only delay the
+        // message, never the idle edge itself.
+        void notifyTurn(agent, state, cfg).catch((error) => {
+            trace('turn/notify-error', { sessionId: agent.id, error: errorMessage(error) });
         });
-        void deliver(ctx, cfg, payloadText, trace);
     };
     const disposeSession = ctx.on('session/event', onSessionEvent);
     const disposeStatus = ctx.on('agent/status', onAgentStatus);
