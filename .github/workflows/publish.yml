@@ -25,7 +25,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
+          # No registry-url on purpose: publishing authenticates through the npm
+          # trusted publisher (OIDC) instead of a long-lived NPM_TOKEN.
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
@@ -50,7 +51,8 @@ jobs:
               exit 1
             fi
           done
+      # OIDC trusted publishing: pnpm exchanges the job's id-token for a
+      # short-lived registry token per package, so a bad trusted-publisher
+      # configuration fails here instead of silently falling back to a secret.
       - name: Publish components, then the bundle
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: pnpm release

@@ -1,6 +1,6 @@
 {
   "name": "@xi4z/dsh-utils-memory",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "dsh-utils component: basic-memory bridge — a streamable-HTTP MCP client for a local basic-memory server, plus curated memory tools and prompt guidance that let the agent decide when to recall and when to change memory.",
   "license": "MIT",
   "author": "xi4z",
