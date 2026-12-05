@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "工具集界面",
-    "description": "共享浏览器半侧：每个 dsh-utils 宿主行（utils-agents、审批门控、QQ 审批卡片、会话通知、反向代理、上游流重试、基础记忆）一个配置页，以及右侧栏 utils-agents 面板。"
+    "description": "共享浏览器半侧：每个 dsh-utils 宿主行（utils-agents、审批门控、QQ 审批卡片、会话通知、反向代理、上游流重试）一个配置页，以及右侧栏 utils-agents 面板。"
   }
 }

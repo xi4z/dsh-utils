@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Utilities UI",
-    "description": "The shared browser half: one configuration page per dsh-utils host row (utils-agents, approval gate, QQ approval cards, notifications, reverse proxy, upstream retry, basic memory) and the utils-agents sidebar panel."
+    "description": "The shared browser half: one configuration page per dsh-utils host row (utils-agents, approval gate, QQ approval cards, notifications, reverse proxy, upstream retry) and the utils-agents sidebar panel."
   }
 }

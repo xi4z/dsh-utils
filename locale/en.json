@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Harness Utilities",
-    "description": "A patch-only bundle: utils-agents (nested SKILL.md discovery, model visibilities, presets, skill repositories and AGENTS.md), an unattended approval gate, session notifications, a loopback reverse-proxy entry for an operator-owned tunnel, a bounded retry for upstream stream failures, a basic-memory bridge (MCP link, curated memory tools and recall/save guidance), and the shared browser UI. Every component is an independently published package; the root ships only the patch, locale and icon."
+    "description": "A patch-only bundle: utils-agents (nested SKILL.md discovery, model visibilities, presets, skill repositories and AGENTS.md), an unattended approval gate, session notifications, a loopback reverse-proxy entry for an operator-owned tunnel, a bounded retry for upstream stream failures, and the shared browser UI. Every component is an independently published package; the root ships only the patch, locale and icon."
   }
 }

@@ -1,6 +1,6 @@
 # @xi4z/dsh-utils
 
-DeepSeek Harness 的工具 bundle。根包 `@xi4z/dsh-utils` 只做拼装：`cordis.patch.yml` 声明八个挂载行，`locale/{en,zh}.json` 提供 bundle 展示名，`icon.svg` 是图标；组件代码都在独立发布的包里，根包用同版本精确依赖把它们装起来。挂载行 id 同时是 settings 命名空间，插件页按 `@xi4z/dsh-utils#<行 id>` 定位该行的配置页。
+DeepSeek Harness 的工具 bundle。根包 `@xi4z/dsh-utils` 只做拼装：`cordis.patch.yml` 声明七个挂载行，`locale/{en,zh}.json` 提供 bundle 展示名，`icon.svg` 是图标；组件代码都在独立发布的包里，根包用同版本精确依赖把它们装起来。挂载行 id 同时是 settings 命名空间，插件页按 `@xi4z/dsh-utils#<行 id>` 定位该行的配置页。
 
 | 组件 | 行 id | 包 | 作用 |
 |---|---|---|---|
@@ -11,18 +11,17 @@ DeepSeek Harness 的工具 bundle。根包 `@xi4z/dsh-utils` 只做拼装：`cor
 | 反向代理入口 | `dsh-remote` | `@xi4z/dsh-utils-remote` | 本机回环反代：Host/Origin 改写后转发给 DSH Web，供自备隧道发布界面；desktop profile 保持原版桌面 UI 并由宿主自举首次鉴权 |
 | 浏览器界面 | `utils-ui` | `@xi4z/dsh-utils-ui` | 各宿主行的配置页 + 右侧栏 utils-agents 面板；宿主侧只有空 `apply()` |
 | 上游流失败重试 | `dsh-retry` | `@xi4z/dsh-utils-retry` | 模型流以配置的上游错误（默认 `upstream SSE stream`）结束时，在同一个 agent step 内按有界指数退避自动重试 |
-| 基础记忆 | `dsh-memory` | `@xi4z/dsh-utils-memory` | 连接本机 basic-memory 的 MCP 服务（streamable-http），提供 `memory_recall/read/context/remember/update/forget` 工具与「何时检索、何时写入」的提示策略 |
 
 ## 安装
 
-装一次 bundle 即可；八个组件由 pnpm 作为根包的精确版本依赖从 registry 装上。
+装一次 bundle 即可；七个组件由 pnpm 作为根包的精确版本依赖从 registry 装上。
 
 | 想要的 | `target` |
 |---|---|
 | 最近一次发布 | `@xi4z/dsh-utils` |
 | `main` 最新提交 | `https://github.com/xi4z/dsh-utils`（组件包仍需 registry 上有同版本） |
-| 离线 | 九个 tarball（见下） |
-| 改代码、即时生效 | 目录 `link:`，profile 里同时 link 八个组件 |
+| 离线 | 八个 tarball（见下） |
+| 改代码、即时生效 | 目录 `link:`，profile 里同时 link 七个组件 |
 
 ```
 plugin_manager action=install_bundle target=@xi4z/dsh-utils
@@ -32,18 +31,18 @@ plugin_manager action=install_bundle target=@xi4z/dsh-utils
 dsh plugin --profile <profile> add @xi4z/dsh-utils
 ```
 
-根包的 `dependencies` 固定到八个 `@xi4z/dsh-utils-*`，版本与 bundle 相同，所以发布版只需要这一个 spec。GitHub 地址装的是 `main` 当前状态、不钉版本；要钉就用 npm 名或 `#<commit>`（组件仍从 registry 取同版本）。
+根包的 `dependencies` 固定到七个 `@xi4z/dsh-utils-*`，版本与 bundle 相同，所以发布版只需要这一个 spec。GitHub 地址装的是 `main` 当前状态、不钉版本；要钉就用 npm 名或 `#<commit>`（组件仍从 registry 取同版本）。
 
-根包 tarball 只含拼装层，组件在各自的包里。离线搬运要把九个包都 pack：
+根包 tarball 只含拼装层，组件在各自的包里。离线搬运要把发行列的八个包（七个组件 + bundle）都 pack：
 
 ```sh
 pnpm install && pnpm build
-pnpm -r --filter "./packages/*" pack --pack-destination dist
+pnpm -r --filter "./packages/*" pack --pack-destination dist   # 也会带上 packages/memory、packages/unified-panel，发行列用不到
 pnpm pack --pack-destination dist
-# 目标机器 profile 里八个 tarball 都加 file: 依赖，再装 bundle
+# 目标机器 profile 里七个组件的 tarball 都加 file: 依赖，再装 bundle
 ```
 
-本地开发装目录（`link:`，不复制文件，改完 `pnpm build` 重启宿主）。组件是精确版本依赖，profile 要把八个组件也 link 进来，pnpm 才会用本地目录而不是去 registry 解析：
+本地开发装目录（`link:`，不复制文件，改完 `pnpm build` 重启宿主）。组件是精确版本依赖，profile 要把七个组件也 link 进来，pnpm 才会用本地目录而不是去 registry 解析：
 
 ```json
 {
@@ -51,7 +50,6 @@ pnpm pack --pack-destination dist
     "@xi4z/dsh-utils": "link:/abs/path/dsh-utils",
     "@xi4z/dsh-utils-approval-policy": "link:/abs/path/dsh-utils/packages/approval-policy",
     "@xi4z/dsh-utils-approval-qq": "link:/abs/path/dsh-utils/packages/approval-qq",
-    "@xi4z/dsh-utils-memory": "link:/abs/path/dsh-utils/packages/memory",
     "@xi4z/dsh-utils-notify": "link:/abs/path/dsh-utils/packages/notify",
     "@xi4z/dsh-utils-remote": "link:/abs/path/dsh-utils/packages/remote",
     "@xi4z/dsh-utils-retry": "link:/abs/path/dsh-utils/packages/retry",
@@ -61,7 +59,7 @@ pnpm pack --pack-destination dist
 }
 ```
 
-profile 的 `dsh.profile.bundles` 里是 `@xi4z/dsh-utils`。装后 bundle 的 patch 自动插八行，不手写挂载块；`config:` 只管配置。挂载项新增/改名要重启宿主。
+profile 的 `dsh.profile.bundles` 里是 `@xi4z/dsh-utils`。装后 bundle 的 patch 自动插七行，不手写挂载块；`config:` 只管配置。挂载项新增/改名要重启宿主。
 
 ## 配置覆盖
 
@@ -88,17 +86,17 @@ profile 的 `dsh.profile.bundles` 里是 `@xi4z/dsh-utils`。装后 bundle 的 p
 
 ## 发布
 
-九个包同版本、按依赖顺序发布：八个组件在前，bundle 在后。`scripts/release.mjs` 先 `npm view` 探一遍，版本已在 registry 上就跳过（重复跑安全、失败可续）；任一包版本与根包不一致会直接报错退出。
+发行列的八个包同版本、按依赖顺序发布：七个组件在前，bundle 在后。`scripts/release.mjs` 先 `npm view` 探一遍，版本已在 registry 上就跳过（重复跑安全、失败可续）；任一包版本与根包不一致会直接报错退出。
 
 推 GitHub 与发 npm 合成一次操作——打 tag 触发 [`publish.yml`](.github/workflows/publish.yml)：
 
 ```sh
 git push                                                   # 先推代码
 git tag v$(node -p "require('./package.json').version")     # 打 tag：版本号取根包 version
-git push origin --follow-tags                              # 再推 tag，CI 里 build + 发布全部九个包
+git push origin --follow-tags                              # 再推 tag，CI 里 build + 发布发行列的八个包
 ```
 
-tag 必须等于根包 `package.json` 的版本，否则 job 直接失败。CI 里 `pnpm release` 按依赖顺序发九个包，带 `--provenance`。
+tag 必须等于根包 `package.json` 的版本，否则 job 直接失败。CI 里 `pnpm release` 按依赖顺序发八个包，带 `--provenance`。
 
 一次性准备：npm 建一个 Automation token，存成仓库 secret `NPM_TOKEN`。scope 是公开的 `@xi4z`，token 所属账号要能用这个 scope（scope 通常是 npm 用户名或已创建的组织）。
 
@@ -110,19 +108,19 @@ pnpm release             # 按顺序发组件与 bundle；已发布版本跳过
 pnpm release --dry-run   # 只看会不会发，不动 registry
 ```
 
-改了任何组件都要把九个 `package.json` 的版本一起提到同一个值，再打 tag。
+改了任何组件都要把发行列八个 `package.json` 的版本一起提到同一个值，再打 tag（`packages/memory`、`packages/unified-panel` 不在发布链里，冻结不动）。
 
 ### 升级已安装的 profile
 
-发版只保证 registry 上九个包同版本；profile 的依赖清单在仓库之外，`release.mjs` 碰不到它，**只 `add` bundle 常常不够**。
+发版只保证 registry 上发行列的八个包同版本；profile 的依赖清单在仓库之外，`release.mjs` 碰不到它，**只 `add` bundle 常常不够**。
 
-原因：bundle 精确依赖八个组件。如果 profile 里还留着早期的显式组件依赖（`"@xi4z/dsh-utils-remote": "0.18.2"` 这种），pnpm 不会用传递依赖覆盖你写死的版本，于是顶层留旧份、bundle 内部装新份；bundle patch 里的行是裸包名，运行时从 profile 根解析，命中的永远是**旧的那份**。
+原因：bundle 精确依赖七个组件。如果 profile 里还留着早期的显式组件依赖（`"@xi4z/dsh-utils-remote": "0.18.2"` 这种），pnpm 不会用传递依赖覆盖你写死的版本，于是顶层留旧份、bundle 内部装新份；bundle patch 里的行是裸包名，运行时从 profile 根解析，命中的永远是**旧的那份**。
 
 ```sh
 # 1. 先看有没有两份
 dsh plugin --profile web why @xi4z/dsh-utils-remote    # 期望 Found 1 version
 
-# 2. 删掉冗余的显式组件依赖（只留 @xi4z/dsh-utils；unified-panel 不在发布列车里，保持原样）
+# 2. 删掉冗余的显式组件依赖（只留 @xi4z/dsh-utils；memory / unified-panel 不在发布列车里，保持原样）
 dsh plugin --profile web install
 
 # 3. 重启宿主后验证：只剩一个新版本，且装上的是新代码
@@ -868,7 +866,9 @@ location / {
 | `maxDelayMs` | `15000` | 单次等待上限 |
 | `jitterRatio` | `0.2` | 每次等待在 ±jitterRatio 内随机，避免多会话同时重试 |
 
-## 组件八：基础记忆（basic-memory）
+## 移出发布链：基础记忆（basic-memory）
+
+> **状态：** 自 2.0.0 起 `dsh-memory` 行不再随 bundle 挂载，`@xi4z/dsh-utils-memory` 也不再随发布列车发布（包冻结在 1.3.0）；源码与单测仍保留在 `packages/memory/`，继续参与 `pnpm build` / `pnpm test`。下面的配置与部署说明只在手动挂载该行时适用。
 
 典型部署是 Docker 容器 `basic-memory`：宿主 `127.0.0.1:8010` 映射到容器 `8000`，MCP 端点为 `http://127.0.0.1:8010/mcp`（**streamable-http**，无鉴权，因此只绑回环；老式 SSE 端点 DSH 连不上）。知识目录是容器里的 `/app/data`，按项目分目录：`global/` 放跨仓约定与机器环境坑，`repos/<仓库>/` 放单仓库事实。
 
@@ -982,6 +982,12 @@ DSH_UTILS_MEMORY_SMOKE=1 pnpm --filter @xi4z/dsh-utils-memory test
 
 冒烟测试默认跳过，只有 `DSH_UTILS_MEMORY_SMOKE=1` 时才连 `DSH_UTILS_MEMORY_URL`（默认 `http://127.0.0.1:8010/mcp`）；要连带鉴权的反代，再把 `DSH_UTILS_MEMORY_HEADERS` 设成 JSON（如 `{"authorization":"Bearer <token>"}`）。装进宿主后，在插件页 `@xi4z/dsh-utils#dsh-memory` 行能看到本页配置；模型侧应出现 `memory_recall` 等工具与「Memory (basic-memory)」提示段。
 
+### 恢复发布链
+
+1. 把 `dsh-memory` 行加回 `cordis.patch.yml`（放在 `dsh-retry` 行后）；
+2. 把 `@xi4z/dsh-utils-memory` 加回根 `package.json` 的 dependencies、`scripts/release.mjs` 的 `COMPONENTS` 与 `test/layout.test.mjs` 的 `COMPONENTS`；
+3. 把 `packages/memory/package.json` 的版本对齐当时的 bundle 版本，跑 `pnpm install --lockfile-only`、`pnpm check && pnpm test`，升版本并重新发布。
+
 ## 暂时移除：跨机会话（unified-panel）
 
 `unified-panel`（SSH/本地聚合各机会话、把远端会话注入工作区树、用 `?embed=1&session=` 在中间区域打开远端画面）从 1.0.0 起**暂时不挂载、不发布**：它依赖的 `data-row-key` / 客户端快照形状还在变，先移出发布链避免拖住 bundle 升级。
@@ -996,38 +1002,39 @@ DSH_UTILS_MEMORY_SMOKE=1 pnpm --filter @xi4z/dsh-utils-memory test
 
 ```
 @xi4z/dsh-utils/            只做拼装的 bundle：patch + locale + icon，无组件代码
-├── package.json              dsh.bundle.patch；dependencies = 八个同版本组件
+├── package.json              dsh.bundle.patch；dependencies = 七个同版本组件
 ├── pnpm-workspace.yaml       把 packages/* 串成一个 workspace，本地链接同版本组件
-├── cordis.patch.yml          八行：按裸包名挂八个组件
+├── cordis.patch.yml          七行：按裸包名挂七个组件
 ├── locale/{en,zh}.json       bundle 展示名
 ├── icon.svg
 ├── src/index.ts              空入口
-├── scripts/release.mjs       按依赖顺序发九个包，已发布版本跳过
+├── scripts/release.mjs       按依赖顺序发八个包，已发布版本跳过
 ├── test/layout.test.mjs      布局守卫
-└── packages/                 八个独立发布包
+└── packages/                 七个进发布链 + 两个留在仓库
     ├── approval-policy/      @xi4z/dsh-utils-approval-policy   行 dsh-approval-policy
     ├── approval-qq/          @xi4z/dsh-utils-approval-qq      行 dsh-approval-qq
-    ├── memory/               @xi4z/dsh-utils-memory            行 dsh-memory
+    ├── memory/               @xi4z/dsh-utils-memory            已移出发布链（冻结 1.3.0）
     ├── notify/               @xi4z/dsh-utils-notify
     ├── remote/               @xi4z/dsh-utils-remote            行 dsh-remote
     ├── retry/                @xi4z/dsh-utils-retry          行 dsh-retry
+    ├── unified-panel/        @xi4z/dsh-utils-unified-panel    暂时移出发布链
     ├── utils-agents/         @xi4z/dsh-utils-utils-agents   行 utils-agents
     └── ui/                   @xi4z/dsh-utils-ui             行 utils-ui + client.js
 ```
 
-`packages/<名>/` 各自是标准插件包（`src/index.ts` + `locale/` + `package.json`），与根包同版本发布。`packages/unified-panel/` 仍留在仓库里，但暂时不挂载、不计入发布链（见上一节「暂时移除」）。
+`packages/<名>/` 各自是标准插件包（`src/index.ts` + `locale/` + `package.json`），发布链里的七个与根包同版本发布。`packages/memory/` 与 `packages/unified-panel/` 仍留在仓库里（继续构建、跑测试），但不挂载、不计入发布链，包版本冻结在最后一次发布的版本。
 
 ## 开发
 
 ```sh
 pnpm install
-pnpm build     # 根包空入口 + packages/* 八个组件
+pnpm build     # 根包空入口 + packages/* 全部组件（含两个未进发布链的）
 pnpm test      # 构建 + client.js 语法检查 + 布局守卫 + 各包的 node --test
 ```
 
 ## 兼容性
 
-DeepSeek Harness `>=0.2.2-rc.1 <0.4.0-0`，Node.js 22.19 及以上。宿主组件运行时依赖 `@deepseek-ai/schemastery`；`@xi4z/dsh-utils-ui` 的 `client.js` 只依赖宿主提供的 React 运行时。utils-agents 面板需要宿主带右侧栏（web 组合默认带）。基础记忆组件自带 `@modelcontextprotocol/client` 依赖，连接 basic-memory 的 streamable-http 端点；容器没起不影响宿主启动，只影响 `memory_*` 调用。
+DeepSeek Harness `>=0.2.2-rc.1 <0.4.0-0`，Node.js 22.19 及以上。宿主组件运行时依赖 `@deepseek-ai/schemastery`；`@xi4z/dsh-utils-ui` 的 `client.js` 只依赖宿主提供的 React 运行时。utils-agents 面板需要宿主带右侧栏（web 组合默认带）。基础记忆组件自 2.0.0 起移出发布链、不再随 bundle 安装；需要时手动挂载 `@xi4z/dsh-utils-memory@1.3.0`（它自带 `@modelcontextprotocol/client` 依赖，容器没起不影响宿主启动）。
 
 ## License
 
