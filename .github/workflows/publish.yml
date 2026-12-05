@@ -54,5 +54,20 @@ jobs:
       # OIDC trusted publishing: pnpm exchanges the job's id-token for a
       # short-lived registry token per package, so a bad trusted-publisher
       # configuration fails here instead of silently falling back to a secret.
+      - name: Show the publish environment
+        run: |
+          node -v
+          pnpm -v
+          npm -v
+          echo "registry=$(pnpm config get registry)"
+          [ -f ~/.npmrc ] && echo '~/.npmrc present' || echo 'no ~/.npmrc'
+          [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL}" ] && echo 'OIDC endpoint present' || echo 'OIDC endpoint MISSING'
       - name: Publish components, then the bundle
-        run: pnpm release
+        run: |
+          set -o pipefail
+          pnpm release 2>&1 | tee "${RUNNER_TEMP}/release.log" || {
+            # Surface the failure in the check-run annotations, which are
+            # readable from the public API without log access.
+            tail -n 40 "${RUNNER_TEMP}/release.log" | tr '\n' ' ' | cut -c1-60000 | sed 's/^/::error::/'
+            exit 1
+          }
