@@ -7,6 +7,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
+import { homedir } from 'node:os'
 import { apply, renderMessage, renderApprovalMessage, callAction, Config, normalizeToken, tokenProblem } from '../lib/index.js'
 
 /** Start a minimal OneBot 11 HTTP endpoint and record what it receives. */
@@ -1092,8 +1093,8 @@ test('the title is [DSH] 设备 · 目录 · 会话名 · 状态', async () => {
     '[DSH] 办公本 · dsh-utils · 部署隧道 · 完成')
   // No generated title yet -> the short id stands in; a missing device leaves no gap.
   assert.equal(line({ sessionId: 'session-abcdef123456', cwd: '/root/core' }), '[DSH] core · abcdef12 · 完成')
-  // The home directory reads as ~ instead of its bare basename.
-  assert.equal(dirNameOf('/root'), '~')
+  // The home directory reads as ~ instead of its bare basename, whatever it is.
+  assert.equal(dirNameOf(homedir()), '~')
   assert.equal(dirNameOf(''), '')
   assert.equal(noticeTitle([]), '[DSH]')
 })
