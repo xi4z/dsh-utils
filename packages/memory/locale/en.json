@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Basic memory",
+    "description": "Bridges the local basic-memory MCP server into the host: curated memory_recall / memory_read / memory_context / memory_remember / memory_update tools (optional memory_forget), plus prompt guidance for deciding when to recall and when to change memory."
+  }
+}

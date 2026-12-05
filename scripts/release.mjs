@@ -3,7 +3,7 @@
  * Publish the whole release train: every component package first, then the
  * bundle that depends on them.
  *
- * The bundle is patch-only: it mounts the seven component packages and declares
+ * The bundle is patch-only: it mounts the eight component packages and declares
  * them as exact-version dependencies, so a consumer installs one spec and pnpm
  * resolves the components from the registry. That only works when every package
  * of the train is published at the shared version, which is why this script
@@ -22,7 +22,7 @@ const dryRun = process.argv.includes('--dry-run')
 const root = process.cwd()
 
 /** Dependency order: every component before the bundle that mounts it. */
-const COMPONENTS = ['approval-policy', 'approval-qq', 'notify', 'remote', 'retry', 'utils-agents', 'ui']
+const COMPONENTS = ['approval-policy', 'approval-qq', 'memory', 'notify', 'remote', 'retry', 'utils-agents', 'ui']
 
 function read(dir) {
   return { dir, ...JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) }

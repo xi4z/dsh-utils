@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "基础记忆（basic-memory）",
+    "description": "把本机 basic-memory 的 MCP 服务接进宿主：提供 memory_recall / memory_read / memory_context / memory_remember / memory_update（可选 memory_forget）工具，并用一段系统提示教模型在何时检索、何时写入记忆。"
+  }
+}

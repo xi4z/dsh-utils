@@ -23,6 +23,7 @@ window.__ModuleLoader__.load({
     const NOTIFY_NS = 'dsh-notify'
     const REMOTE_NS = 'dsh-remote'
     const RETRY_NS = 'dsh-retry'
+    const MEMORY_NS = 'dsh-memory'
     const AGENTS_NS = 'utils-agents'
     const WB_TAB = 'utils-agents'
     const ORIGINS = [
@@ -143,6 +144,26 @@ window.__ModuleLoader__.load({
       { key: 'initialDelayMs', label: '首次退避（毫秒）', kind: 'number', min: 1, hint: '第一次重试前的等待；之后按 2 倍递增。' },
       { key: 'maxDelayMs', label: '退避上限（毫秒）', kind: 'number', min: 1, hint: '单次等待的上限，不会超过它。' },
       { key: 'jitterRatio', label: '退避抖动（0–1）', kind: 'number', min: 0, max: 1, step: 'any', hint: '0 = 不打散；0.2 = 每次等待在 ±20% 内随机，避免多会话同时重试。' },
+    ]
+
+    const MEMORY_FIELDS = [
+      { key: 'enabled', label: '启用记忆', kind: 'boolean', hint: '总开关；关闭后 memory_* 工具在下一步不再可见，也不注入策略段。连接本身是惰性的：没有记忆调用就不连接。' },
+      { key: 'url', label: 'MCP 端点', kind: 'text', hint: 'basic-memory 容器的 streamable-http 端点，默认 http://127.0.0.1:8010/mcp（结尾必须是 /mcp）；保存后下一次调用生效。' },
+      { key: 'headers', label: '附加请求头', kind: 'json', empty: {}, hint: 'JSON 对象，随每次 MCP 请求发送（反向代理的 Basic Auth / Bearer 等）；明文显示在本页，别把长期 token 放进公开配置。改动后下一次调用重连。' },
+      { key: 'project', label: '默认项目', kind: 'text', hint: '工具未显式指定 project 时使用；本机 Docker 部署是 main。' },
+      { key: 'directory', label: '默认写入目录', kind: 'text', hint: 'memory_remember 新建笔记的默认目录，如 repos/dsh-utils；留空 = 项目根。' },
+      { key: 'defaultSearchMode', label: '默认检索模式', kind: 'select', options: [['text', '全文（text）'], ['hybrid', '混合（hybrid）'], ['semantic', '语义（semantic）'], ['title', '标题（title）'], ['permalink', '路径（permalink）']], hint: '本机语义索引尚未可用，全文最稳；模型可以在单次调用里覆盖。' },
+      { key: 'maxResults', label: '默认返回条数', kind: 'number', min: 1, max: 20, hint: 'memory_recall 未显式指定 limit 时的上限。' },
+      { key: 'toolCallTimeoutMs', label: '单次调用超时（毫秒）', kind: 'number', min: 1000, max: 600000, hint: '一次 MCP 工具调用的预算；超时按失败返回。' },
+      { key: 'connectTimeoutMs', label: '连接超时（毫秒）', kind: 'number', min: 500, max: 120000, hint: '首次连接或重连的握手预算；容器没起时会在预算内报错。' },
+      { key: 'injectGuidance', label: '注入检索/写入策略', kind: 'boolean', hint: '在系统提示里加一段「何时检索、何时写入」的说明；关闭后模型只靠工具描述判断。' },
+      { key: 'guidance', label: '自定义策略（留空用内置）', kind: 'textarea', hint: '替换内置策略正文；默认项目与写入目录的说明仍自动附在末尾。' },
+      { key: 'enableRecall', label: 'memory_recall', kind: 'boolean', hint: '检索记忆（bm_search），只读。' },
+      { key: 'enableRead', label: 'memory_read', kind: 'boolean', hint: '读取单条笔记（bm_read），只读。' },
+      { key: 'enableContext', label: 'memory_context', kind: 'boolean', hint: '沿关系图展开上下文（bm_context），只读。' },
+      { key: 'enableRemember', label: 'memory_remember', kind: 'boolean', hint: '新建 / 追加 / 覆盖笔记（bm_write 或 bm_edit）。' },
+      { key: 'enableUpdate', label: 'memory_update', kind: 'boolean', hint: '局部修改已有笔记（bm_edit）。' },
+      { key: 'enableForget', label: 'memory_forget（破坏性）', kind: 'boolean', hint: '删除笔记（bm_delete）。默认关闭；打开后仍应要求模型先读 checksum 并确认。' },
     ]
 
     const AGENTS_FIELDS = [
@@ -2758,6 +2779,12 @@ window.__ModuleLoader__.load({
       const notifyForm = ctx.configForms.get(NOTIFY_NS)
       const remoteForm = ctx.configForms.get(REMOTE_NS)
       const retryForm = ctx.configForms.get(RETRY_NS)
+      let memoryForm = null
+      try {
+        memoryForm = ctx.configForms.get(MEMORY_NS) || null
+      } catch {
+        memoryForm = null
+      }
       let agentsForm = null
       try {
         agentsForm = ctx.configForms.get(AGENTS_NS) || null
@@ -2770,6 +2797,7 @@ window.__ModuleLoader__.load({
         notifyForm.dispose()
         remoteForm.dispose()
         retryForm.dispose()
+        if (memoryForm) memoryForm.dispose()
         if (agentsForm) agentsForm.dispose()
       }, 'dsh-utils: configuration forms')
       const ApprovalRowPage = RowPage({
@@ -2796,6 +2824,11 @@ window.__ModuleLoader__.load({
         form: retryForm, fields: RETRY_FIELDS, ns: RETRY_NS, directMutate, describeSecrets,
         title: '上游流失败重试',
         intro: '模型流以上游错误（例如网关的 upstream SSE stream failed）结束时，在同一个 agent step 内按有界指数退避自动重试；官方 llm-retry 先按 provider 策略处理，这里只补命中文本的那一段。每次重试都是一次新的计费请求。',
+      })
+      const MemoryRowPage = memoryForm === null ? null : RowPage({
+        form: memoryForm, fields: MEMORY_FIELDS, ns: MEMORY_NS, directMutate, describeSecrets,
+        title: '基础记忆（basic-memory）',
+        intro: '把本机 basic-memory 的 MCP 服务接进宿主：提供 memory_recall / memory_read / memory_context / memory_remember / memory_update（可选 memory_forget）工具，并用一段系统提示教模型在何时检索、何时写入。连接是惰性的，容器没起也不影响宿主启动；所有字段保存后即时生效。',
       })
       // The merged utils-agents row page carries the former recursive-discovery,
       // skill-panel and preset pages: one config form, three sections.
@@ -2843,7 +2876,7 @@ window.__ModuleLoader__.load({
 
       // Each component owns one page, keyed the way the Plugins page addresses a
       // row's configuration: `${bundle}#${rowId}`.
-      ctx.effect(() => ctx.configForms.whileServed([APPROVAL_NS, APPROVAL_QQ_NS, NOTIFY_NS, REMOTE_NS, RETRY_NS, AGENTS_NS], (served) => {
+      ctx.effect(() => ctx.configForms.whileServed([APPROVAL_NS, APPROVAL_QQ_NS, NOTIFY_NS, REMOTE_NS, RETRY_NS, MEMORY_NS, AGENTS_NS], (served) => {
         const offs = []
         if (served.has(APPROVAL_NS)) {
           offs.push(ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
@@ -2869,6 +2902,11 @@ window.__ModuleLoader__.load({
           offs.push(ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
             name: 'plugins.row.config', key: `${BUNDLE}#${RETRY_NS}`,
           }, RetryRowPage)))
+        }
+        if (served.has(MEMORY_NS) && MemoryRowPage !== null) {
+          offs.push(ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
+            name: 'plugins.row.config', key: `${BUNDLE}#${MEMORY_NS}`,
+          }, MemoryRowPage)))
         }
         if (served.has(AGENTS_NS) && AgentsRowPage !== null) {
           offs.push(ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
