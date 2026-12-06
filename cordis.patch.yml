@@ -11,8 +11,9 @@
 #                          approval, or a pending question is pushed through a
 #                          Gotify gateway, tagged with this device's name.
 #   utils-agents         — the one host component for skills and presets. It
-#                          registers each ~/.dsh/.agent-presets/<id>/ directory
-#                          as a real agent preset through cordis:include, serves
+#                          parses each ~/.dsh/.agent-presets/<id>/ composition
+#                          and registers its rows as a real agent preset on the
+#                          registry's profile resolution base, serves
 #                          routes that list/toggle its skills, edit its
 #                          Markdown, and clone/fast-forward a Git repository
 #                          (public or private, via a Deploy Key) into it — and

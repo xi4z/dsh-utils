@@ -112,7 +112,11 @@ function fakeRegistry() {
     rows,
     async register(definition) {
       rows.push(definition)
-      return async () => {}
+      // The registry hands back a disposer; dropping the row makes a release visible.
+      return async () => {
+        const index = rows.indexOf(definition)
+        if (index >= 0) rows.splice(index, 1)
+      }
     },
     async list() {
       return rows.map((definition) => ({ id: definition.id }))
@@ -216,11 +220,100 @@ test('registers directory presets into the live agent preset registry', async (t
   const definition = registry.rows.find((row) => row.id === 'demo')
   assert.ok(definition, 'demo was registered')
   assert.equal(definition.name, 'Demo preset')
-  assert.equal(definition.plugins.length, 1)
-  assert.equal(definition.plugins[0].name, 'cordis:include')
-  assert.match(definition.plugins[0].config.path, /agent\.cordis\.yml$/)
-  assert.equal(definition.plugins[0].config.path.startsWith('file://'), true)
+  assert.deepEqual(definition.plugins, [{ id: 'demo-persona', name: 'cordis:group', group: true, config: [] }])
   assert.equal(preset.endsWith('demo'), true)
+})
+
+test('passes !!js composition nodes through to the registry', async (t) => {
+  const registry = fakeRegistry()
+  const { connection, preset } = await setup(t, { registry })
+  await writeFile(join(preset, 'agent.cordis.yml'), [
+    '- id: demo-persona',
+    '  name: cordis:group',
+    '  group: true',
+    '  config: []',
+    '- id: demo-tool',
+    "  name: '@deepseek-ai/dsh-tool-bash'",
+    "  disabled: !!js process.platform === 'win32'",
+    '',
+  ].join('\n'))
+  await call(connection, ROUTE_PATHS.list, { query: { sessionId: 'test' } })
+  const definition = registry.rows.find((row) => row.id === 'demo')
+  assert.ok(definition, 'demo was registered')
+  assert.equal(definition.plugins.length, 2)
+  assert.deepEqual(definition.plugins[1], {
+    id: 'demo-tool',
+    name: '@deepseek-ai/dsh-tool-bash',
+    disabled: { __jsExpr: "process.platform === 'win32'" },
+  })
+})
+
+test('re-registers a directory preset when its composition changes', async (t) => {
+  const registry = fakeRegistry()
+  const { connection, preset } = await setup(t, { registry })
+  await call(connection, ROUTE_PATHS.list, { query: { sessionId: 'test' } })
+  assert.equal(registry.rows.length, 1)
+  const first = registry.rows[0]
+  await writeFile(join(preset, 'agent.cordis.yml'), '- id: demo-persona-v2\n  name: cordis:group\n  group: true\n  config: []\n')
+  const listed = await call(connection, ROUTE_PATHS.list, { query: { sessionId: 'test' } })
+  assert.equal(listed.body.presets.find((row) => row.id === 'demo').broken, undefined)
+  assert.equal(registry.rows.length, 1, 'the previous registration was released')
+  assert.equal(registry.rows[0].plugins[0].id, 'demo-persona-v2')
+  assert.notEqual(registry.rows[0], first)
+})
+
+test('keeps the live registration when an edited composition does not parse', async (t) => {
+  const registry = fakeRegistry()
+  const { connection, preset } = await setup(t, { registry })
+  await call(connection, ROUTE_PATHS.list, { query: { sessionId: 'test' } })
+  const live = registry.rows[0]
+  await writeFile(join(preset, 'agent.cordis.yml'), '- id: [unclosed\n')
+  const listed = await call(connection, ROUTE_PATHS.list, { query: { sessionId: 'test' } })
+  const demo = listed.body.presets.find((row) => row.id === 'demo')
+  assert.equal(demo.registered, true, 'the previous definition still serves the picker')
+  assert.match(demo.broken, /无法解析/)
+  assert.equal(registry.rows[0], live)
+})
+
+test('unregisters a removed composition and registers it again when it returns', async (t) => {
+  const registry = fakeRegistry()
+  const { connection, preset } = await setup(t, { registry })
+  await call(connection, ROUTE_PATHS.list, { query: { sessionId: 'test' } })
+  assert.equal(registry.rows.length, 1)
+  const composition = join(preset, 'agent.cordis.yml')
+  const original = await readFile(composition, 'utf8')
+  await rm(composition)
+  const removed = await call(connection, ROUTE_PATHS.list, { query: { sessionId: 'test' } })
+  const demo = removed.body.presets.find((row) => row.id === 'demo')
+  assert.equal(demo.registered, false)
+  assert.match(demo.broken, /缺少 agent\.cordis\.yml/)
+  assert.equal(registry.rows.length, 0)
+  await writeFile(composition, original)
+  const restored = await call(connection, ROUTE_PATHS.list, { query: { sessionId: 'test' } })
+  assert.equal(restored.body.presets.find((row) => row.id === 'demo').registered, true)
+  assert.equal(registry.rows.length, 1)
+})
+
+test('refreshes display metadata when preset.yml changes', async (t) => {
+  const registry = fakeRegistry()
+  const { connection, preset } = await setup(t, { registry })
+  await call(connection, ROUTE_PATHS.list, { query: { sessionId: 'test' } })
+  assert.equal(registry.rows[0].name, 'Demo preset')
+  await writeFile(join(preset, 'preset.yml'), 'name: Renamed\ndescription: renamed preset\n')
+  await call(connection, ROUTE_PATHS.list, { query: { sessionId: 'test' } })
+  assert.equal(registry.rows.length, 1)
+  assert.equal(registry.rows[0].name, 'Renamed')
+})
+
+test('reports a composition that is not a plugin row list', async (t) => {
+  const registry = fakeRegistry()
+  const { connection, preset } = await setup(t, { registry })
+  await writeFile(join(preset, 'agent.cordis.yml'), 'name: not-a-list\n')
+  const listed = await call(connection, ROUTE_PATHS.list, { query: { sessionId: 'test' } })
+  const demo = listed.body.presets.find((row) => row.id === 'demo')
+  assert.equal(demo.registered, false)
+  assert.match(demo.broken, /顶层必须是插件行数组/)
+  assert.equal(registry.rows.length, 0)
 })
 
 test('files lists AGENTS.md first and reads/writes Markdown', async (t) => {
@@ -1153,7 +1246,7 @@ test('registers a synced shared preset in the live preset registry', async (t) =
   assert.equal(synced.response.status, 200, JSON.stringify(synced.body))
   const definition = registry.rows.find((row) => row.id === 'team')
   assert.ok(definition, 'synced preset was registered')
-  assert.equal(definition.plugins[0].name, 'cordis:include')
+  assert.deepEqual(definition.plugins, [{ id: 'shared-persona', name: 'cordis:group', group: true, config: [] }])
 })
 
 test('rejects traversal file ids and invalid repo settings', async (t) => {
