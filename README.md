@@ -171,7 +171,7 @@ node -p "require('/root/.dsh/profiles/web/node_modules/@xi4z/dsh-utils-remote/pa
   "skillRepositories": [
     {
       "repoUrl": "git@github.com:<你的账号>/Agents.git",
-      "branch": "Agent",
+      "branch": "main",
       "targetDir": "/root/core/projects/Agent",
       "keyPath": "",
       "recurseSubmodules": true,

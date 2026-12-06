@@ -150,7 +150,7 @@ export const Config = z.object({
     .description('全局视图的递归深度。').volatile(),
   defaultRepoUrl: z.string().default('')
     .description('新预设的默认技能仓库地址。').volatile(),
-  defaultBranch: z.string().default('Agent')
+  defaultBranch: z.string().default('main')
     .description('新预设的默认技能仓库分支。').volatile(),
   updateCheck: z.boolean().default(true)
     .description('定时检查 npm 上 @xi4z/dsh-utils 的发布版本。').volatile(),

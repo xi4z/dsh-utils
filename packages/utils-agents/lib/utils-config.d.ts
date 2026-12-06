@@ -43,7 +43,7 @@ export declare const MAX_SKILL_REPOSITORY_UPDATE_INTERVAL_MINUTES = 1440;
  */
 export declare const DEFAULT_SHARED_REPO_URL = "";
 /** Shipped default branch of the shared Skill repository. */
-export declare const DEFAULT_SHARED_REPO_BRANCH = "Agent";
+export declare const DEFAULT_SHARED_REPO_BRANCH = "main";
 /** One configured Skill repository checkout. */
 export interface SkillRepositoryConfig {
     repoUrl: string;

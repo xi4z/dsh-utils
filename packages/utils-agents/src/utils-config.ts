@@ -51,7 +51,7 @@ export const MIN_SKILL_REPOSITORY_UPDATE_INTERVAL_MINUTES = 5
 export const MAX_SKILL_REPOSITORY_UPDATE_INTERVAL_MINUTES = 1440
 
 /** Branch used for a migrated repository that never recorded one. */
-const FALLBACK_BRANCH = 'Agent'
+const FALLBACK_BRANCH = 'main'
 
 /**
  * Shipped default URL of the shared Skill repository. Deliberately empty: the
@@ -61,7 +61,7 @@ const FALLBACK_BRANCH = 'Agent'
 export const DEFAULT_SHARED_REPO_URL = ''
 
 /** Shipped default branch of the shared Skill repository. */
-export const DEFAULT_SHARED_REPO_BRANCH = 'Agent'
+export const DEFAULT_SHARED_REPO_BRANCH = 'main'
 
 /**
  * Document keys that carry settings of their own. A document with none of

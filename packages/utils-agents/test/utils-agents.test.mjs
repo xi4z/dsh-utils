@@ -280,7 +280,7 @@ test('reads and saves per-preset repository settings and a write-only key', asyn
   const initial = await call(connection, ROUTE_PATHS.repo, { query: { presetId: 'demo' } })
   assert.equal(initial.response.status, 200, JSON.stringify(initial.body))
   assert.equal(initial.body.state.repoUrl, '')
-  assert.equal(initial.body.state.branch, 'Agent')
+  assert.equal(initial.body.state.branch, 'main')
   assert.equal(initial.body.target.endsWith('skills/skills-repo'), true)
   assert.equal(initial.body.status.exists, false)
 
@@ -704,7 +704,7 @@ test('reads and saves the shared skill repository settings and deploy key', asyn
   const initial = await call(connection, ROUTE_PATHS.sharedRepo)
   assert.equal(initial.response.status, 200, JSON.stringify(initial.body))
   assert.equal(initial.body.state.repoUrl, '')
-  assert.equal(initial.body.state.branch, 'Agent')
+  assert.equal(initial.body.state.branch, 'main')
   assert.equal(initial.body.state.targetDir, join(home, 'skills', 'utils-skill'))
   assert.equal(initial.body.key.source, 'none')
 
@@ -745,7 +745,7 @@ test('bootstraps the default configuration into an empty utils.json', async (t) 
   const view = await call(connection, ROUTE_PATHS.sharedRepo)
   assert.equal(view.response.status, 200, JSON.stringify(view.body))
   assert.equal(view.body.state.repoUrl, '')
-  assert.equal(view.body.state.branch, 'Agent')
+  assert.equal(view.body.state.branch, 'main')
   assert.equal(view.body.state.targetDir, join(home, 'skills', 'utils-skill'))
 
   const document = JSON.parse(await readFile(join(home, 'utils', 'utils.json'), 'utf8'))

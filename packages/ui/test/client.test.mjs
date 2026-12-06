@@ -263,7 +263,7 @@ function fakeCtx({ served = ['dsh-approval-policy', 'dsh-approval-qq', 'dsh-noti
     scanNestedAgents: false,
     nestedDepth: 3,
     defaultRepoUrl: '',
-    defaultBranch: 'Agent',
+    defaultBranch: 'main',
   }, agentsOptions ?? skillOptions ?? panelOptions ?? workbenchOptions)
   const approvalForm = fakeForm(approvalValue ?? {
     origins: ['subagent', 'scheduled'],
@@ -1309,7 +1309,7 @@ const WB_FILES = {
 const WB_REPO = {
   state: {
     repoUrl: 'https://github.com/xi4z/Agents',
-    branch: 'Agent',
+    branch: 'main',
     targetSubdir: 'skills-repo',
     keyPath: '',
     recurseSubmodules: true,
@@ -1365,7 +1365,7 @@ async function mountWorkbench({ handler } = {}) {
       if (entry.method === 'POST') return jsonResponse({ key: { source: entry.body.key === '' ? 'none' : 'global', hasStoredKey: entry.body.key !== '' } })
       return jsonResponse({ key: { source: 'none', hasStoredKey: false } })
     }
-    if (entry.path.endsWith('/sync')) return jsonResponse({ ...WB_REPO, state: { ...WB_REPO.state, lastSync: { at: '2026-11-20T00:00:00.000Z', ok: true, commit: 'abcdef1234567890', skills: 2, message: '已 clone 分支 Agent' } } })
+    if (entry.path.endsWith('/sync')) return jsonResponse({ ...WB_REPO, state: { ...WB_REPO.state, lastSync: { at: '2026-11-20T00:00:00.000Z', ok: true, commit: 'abcdef1234567890', skills: 2, message: '已 clone 分支 main' } } })
     if (entry.path.endsWith('/skill')) {
       const file = WB_FILES.files.find((candidate) => candidate.label === entry.body.path) ?? WB_FILES.files[1]
       return jsonResponse({ skill: { name: file.label.includes('alpha') ? 'alpha' : 'beta', description: '', path: entry.body.enabled ? file.label.replace(/\.disabled$/, '') : file.label.replace(/\.md$/, '.md.disabled'), enabled: entry.body.enabled, size: 20, mtimeMs: 1000 } })
@@ -1478,7 +1478,7 @@ test('utils panel: repository tab saves settings and syncs', async () => {
     let next = render(createElement(page, props))
     next = await settle(page, props)
     assert.equal(wbField(next, '仓库地址').props.value, 'https://github.com/xi4z/Agents')
-    assert.equal(wbField(next, '分支').props.value, 'Agent')
+    assert.equal(wbField(next, '分支').props.value, 'main')
 
     wbField(next, '分支').props.onChange({ target: { value: 'main' } })
     next = render(createElement(page, props))
@@ -1494,7 +1494,7 @@ test('utils panel: repository tab saves settings and syncs', async () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     next = render(createElement(page, props))
     assert.equal(requested.some((entry) => entry.path.endsWith('/sync') && entry.method === 'POST'), true)
-    assert.match(textOf(next), /已 clone 分支 Agent/)
+    assert.match(textOf(next), /已 clone 分支 main/)
   } finally {
     clearPanelGlobals()
   }
