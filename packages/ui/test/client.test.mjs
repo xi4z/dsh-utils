@@ -262,7 +262,7 @@ function fakeCtx({ served = ['dsh-approval-policy', 'dsh-approval-qq', 'dsh-noti
     extraAgentsFiles: [],
     scanNestedAgents: false,
     nestedDepth: 3,
-    defaultRepoUrl: 'https://github.com/xi4z/skills',
+    defaultRepoUrl: '',
     defaultBranch: 'Agent',
   }, agentsOptions ?? skillOptions ?? panelOptions ?? workbenchOptions)
   const approvalForm = fakeForm(approvalValue ?? {
@@ -1308,7 +1308,7 @@ const WB_FILES = {
 
 const WB_REPO = {
   state: {
-    repoUrl: 'https://github.com/xi4z/skills',
+    repoUrl: 'https://github.com/xi4z/Agents',
     branch: 'Agent',
     targetSubdir: 'skills-repo',
     keyPath: '',
@@ -1477,7 +1477,7 @@ test('utils panel: repository tab saves settings and syncs', async () => {
     wbButton(tree, '技能仓库').props.onClick()
     let next = render(createElement(page, props))
     next = await settle(page, props)
-    assert.equal(wbField(next, '仓库地址').props.value, 'https://github.com/xi4z/skills')
+    assert.equal(wbField(next, '仓库地址').props.value, 'https://github.com/xi4z/Agents')
     assert.equal(wbField(next, '分支').props.value, 'Agent')
 
     wbField(next, '分支').props.onChange({ target: { value: 'main' } })

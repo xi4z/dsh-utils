@@ -36,8 +36,12 @@ export declare const DEFAULT_SKILL_REPOSITORY_UPDATE_INTERVAL_MINUTES = 60;
 export declare const MIN_SKILL_REPOSITORY_UPDATE_INTERVAL_MINUTES = 5;
 /** Largest accepted automatic refresh interval. */
 export declare const MAX_SKILL_REPOSITORY_UPDATE_INTERVAL_MINUTES = 1440;
-/** Shipped default URL of the shared Skill repository (same as the preset default). */
-export declare const DEFAULT_SHARED_REPO_URL = "https://github.com/xi4z/skills";
+/**
+ * Shipped default URL of the shared Skill repository. Deliberately empty: the
+ * published package must not embed one person's repository address, so a fresh
+ * install starts with no repository until the user configures one.
+ */
+export declare const DEFAULT_SHARED_REPO_URL = "";
 /** Shipped default branch of the shared Skill repository. */
 export declare const DEFAULT_SHARED_REPO_BRANCH = "Agent";
 /** One configured Skill repository checkout. */

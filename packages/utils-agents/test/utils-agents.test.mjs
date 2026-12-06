@@ -279,7 +279,7 @@ test('reads and saves per-preset repository settings and a write-only key', asyn
   const { connection } = await setup(t)
   const initial = await call(connection, ROUTE_PATHS.repo, { query: { presetId: 'demo' } })
   assert.equal(initial.response.status, 200, JSON.stringify(initial.body))
-  assert.equal(initial.body.state.repoUrl, 'https://github.com/xi4z/skills')
+  assert.equal(initial.body.state.repoUrl, '')
   assert.equal(initial.body.state.branch, 'Agent')
   assert.equal(initial.body.target.endsWith('skills/skills-repo'), true)
   assert.equal(initial.body.status.exists, false)
@@ -703,7 +703,7 @@ test('reads and saves the shared skill repository settings and deploy key', asyn
   const { connection, home } = await setup(t)
   const initial = await call(connection, ROUTE_PATHS.sharedRepo)
   assert.equal(initial.response.status, 200, JSON.stringify(initial.body))
-  assert.equal(initial.body.state.repoUrl, 'https://github.com/xi4z/skills')
+  assert.equal(initial.body.state.repoUrl, '')
   assert.equal(initial.body.state.branch, 'Agent')
   assert.equal(initial.body.state.targetDir, join(home, 'skills', 'utils-skill'))
   assert.equal(initial.body.key.source, 'none')
@@ -744,16 +744,13 @@ test('bootstraps the default configuration into an empty utils.json', async (t) 
 
   const view = await call(connection, ROUTE_PATHS.sharedRepo)
   assert.equal(view.response.status, 200, JSON.stringify(view.body))
-  assert.equal(view.body.state.repoUrl, 'https://github.com/xi4z/skills')
+  assert.equal(view.body.state.repoUrl, '')
   assert.equal(view.body.state.branch, 'Agent')
   assert.equal(view.body.state.targetDir, join(home, 'skills', 'utils-skill'))
 
   const document = JSON.parse(await readFile(join(home, 'utils', 'utils.json'), 'utf8'))
   assert.equal(document.version, 1)
-  assert.equal(document.skillRepositories.length, 1)
-  assert.equal(document.skillRepositories[0].repoUrl, 'https://github.com/xi4z/skills')
-  assert.equal(document.skillRepositories[0].branch, 'Agent')
-  assert.equal(document.skillRepositories[0].targetDir, join(home, 'skills', 'utils-skill'))
+  assert.equal(document.skillRepositories.length, 0, 'no repository address ships with the package')
   assert.equal(document.autoUpdate, true)
   assert.equal(document.autoSyncPresets, true)
   assert.equal(document.updateIntervalMinutes, 60)
@@ -763,10 +760,9 @@ test('creates the default configuration when the document is missing', async (t)
   const { connection, home } = await setup(t)
   const view = await call(connection, ROUTE_PATHS.sharedRepo)
   assert.equal(view.response.status, 200, JSON.stringify(view.body))
-  assert.equal(view.body.state.repoUrl, 'https://github.com/xi4z/skills')
+  assert.equal(view.body.state.repoUrl, '')
   const document = JSON.parse(await readFile(join(home, 'utils', 'utils.json'), 'utf8'))
-  assert.equal(document.skillRepositories.length, 1)
-  assert.equal(document.skillRepositories[0].targetDir, join(home, 'skills', 'utils-skill'))
+  assert.equal(document.skillRepositories.length, 0)
 })
 
 test('keeps a configured document untouched on read', async (t) => {
@@ -801,7 +797,7 @@ test('reports defaults for a malformed document without overwriting it', async (
 
   const view = await call(connection, ROUTE_PATHS.sharedRepo)
   assert.equal(view.response.status, 200, JSON.stringify(view.body))
-  assert.equal(view.body.state.repoUrl, 'https://github.com/xi4z/skills')
+  assert.equal(view.body.state.repoUrl, '')
   assert.equal(await readFile(join(home, 'utils', 'utils.json'), 'utf8'), '{ not json', 'a malformed document stays repairable')
 })
 
@@ -812,10 +808,9 @@ test('bootstraps defaults when the legacy document carries no repository', async
 
   const view = await call(connection, ROUTE_PATHS.sharedRepo)
   assert.equal(view.response.status, 200, JSON.stringify(view.body))
-  assert.equal(view.body.state.repoUrl, 'https://github.com/xi4z/skills')
+  assert.equal(view.body.state.repoUrl, '')
   const document = JSON.parse(await readFile(join(home, 'utils', 'utils.json'), 'utf8'))
-  assert.equal(document.skillRepositories.length, 1)
-  assert.equal(document.skillRepositories[0].branch, 'Agent')
+  assert.equal(document.skillRepositories.length, 0)
 })
 
 test('stores the shared repository settings in utils/utils.json', async (t) => {
@@ -1103,7 +1098,7 @@ test('scans the global skill repository configured by the legacy route', async (
   const target = await createSharedRepo(join(home, 'global-skills'), ['global-demo'])
   await mkdir(join(home, 'storages'), { recursive: true })
   await writeFile(join(home, 'storages', 'dsh-utils-ui.json'), JSON.stringify({
-    repoUrl: 'https://github.com/xi4z/skills',
+    repoUrl: 'https://github.com/xi4z/Agents',
     branch: 'main',
     targetDir: target,
     recurseSubmodules: true,

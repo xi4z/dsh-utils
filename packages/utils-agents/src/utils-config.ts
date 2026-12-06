@@ -53,8 +53,12 @@ export const MAX_SKILL_REPOSITORY_UPDATE_INTERVAL_MINUTES = 1440
 /** Branch used for a migrated repository that never recorded one. */
 const FALLBACK_BRANCH = 'Agent'
 
-/** Shipped default URL of the shared Skill repository (same as the preset default). */
-export const DEFAULT_SHARED_REPO_URL = 'https://github.com/xi4z/skills'
+/**
+ * Shipped default URL of the shared Skill repository. Deliberately empty: the
+ * published package must not embed one person's repository address, so a fresh
+ * install starts with no repository until the user configures one.
+ */
+export const DEFAULT_SHARED_REPO_URL = ''
 
 /** Shipped default branch of the shared Skill repository. */
 export const DEFAULT_SHARED_REPO_BRANCH = 'Agent'
@@ -142,7 +146,10 @@ export function defaultSkillRepository(options?: Pick<Options, 'defaultRepoUrl' 
  * @returns a document to persist as-is.
  */
 export function defaultUtilsConfig(): UtilsConfig {
-  return { ...emptyUtilsConfig(), skillRepositories: [defaultSkillRepository()] }
+  const repo = defaultSkillRepository()
+  // No address is shipped, so a fresh install starts with an empty list rather
+  // than a half-configured row the user has to repair.
+  return { ...emptyUtilsConfig(), skillRepositories: repo.repoUrl === '' ? [] : [repo] }
 }
 
 /**

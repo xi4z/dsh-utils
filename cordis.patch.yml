@@ -102,8 +102,8 @@
         extraAgentsFiles: []
         scanNestedAgents: false
         nestedDepth: 3
-        # 新预设技能仓库的默认值。
-        defaultRepoUrl: 'https://github.com/xi4z/skills'
+        # 新预设技能仓库的默认值：留空，不在发布物里写死某个人的仓库地址。
+        defaultRepoUrl: ''
         defaultBranch: 'Agent'
         # 嵌套 SKILL.md 递归发现（原 utils-main 行）。
         minDepth: 2

@@ -98,7 +98,7 @@ export const Config = z.object({
         .description('全局视图递归寻找嵌套 AGENTS.md / CLAUDE.md。').volatile(),
     nestedDepth: z.natural().min(1).max(8).default(3)
         .description('全局视图的递归深度。').volatile(),
-    defaultRepoUrl: z.string().default('https://github.com/xi4z/skills')
+    defaultRepoUrl: z.string().default('')
         .description('新预设的默认技能仓库地址。').volatile(),
     defaultBranch: z.string().default('Agent')
         .description('新预设的默认技能仓库分支。').volatile(),

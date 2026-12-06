@@ -162,7 +162,7 @@ export function normalizeOptions(config: AgentsConfig | undefined): Options {
     extraAgentsFiles: stringList(refValue(config?.extraAgentsFiles, [])),
     scanNestedAgents: refValue(config?.scanNestedAgents, false) === true,
     nestedDepth: clamp(refValue(config?.nestedDepth, 3), 1, 8),
-    defaultRepoUrl: stringValue(refValue(config?.defaultRepoUrl, 'https://github.com/xi4z/skills'), 'https://github.com/xi4z/skills'),
+    defaultRepoUrl: stringValue(refValue(config?.defaultRepoUrl, ''), ''),
     defaultBranch: stringValue(refValue(config?.defaultBranch, 'Agent'), 'Agent'),
     updateCheck: refValue(config?.updateCheck, true) === true,
     updateCheckIntervalHours: clamp(refValue(config?.updateCheckIntervalHours, DEFAULT_UPDATE_INTERVAL_HOURS), 1, MAX_UPDATE_INTERVAL_HOURS),

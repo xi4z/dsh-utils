@@ -170,9 +170,9 @@ node -p "require('/root/.dsh/profiles/web/node_modules/@xi4z/dsh-utils-remote/pa
   "version": 1,
   "skillRepositories": [
     {
-      "repoUrl": "git@github.com:xi4z/skills.git",
+      "repoUrl": "git@github.com:<你的账号>/Agents.git",
       "branch": "Agent",
-      "targetDir": "/root/core/projects/skills-agent",
+      "targetDir": "/root/core/projects/Agent",
       "keyPath": "",
       "recurseSubmodules": true,
       "lastSync": { "at": "2026-11-22T10:00:00.000Z", "ok": true, "commit": "…", "skills": 96, "message": "已快进到最新提交" }
@@ -184,7 +184,7 @@ node -p "require('/root/.dsh/profiles/web/node_modules/@xi4z/dsh-utils-remote/pa
 }
 ```
 
-- **默认配置**：文件不存在又迁移不到仓库、或旧文件本身是空配置（`{}`、`{"version":1}`，没有任何仓库和设置）时，第一次读取会把它写成默认配置——`skillRepositories` 里放一个默认共享仓库（`https://github.com/xi4z/skills`、`Agent`、`$DSH_HOME/skills/utils-skill`），`autoUpdate`/`autoSyncPresets` 为 `true`、`updateIntervalMinutes` 为 `60`。**升级前配置为空的老 profile 因此会直接变成默认配置**；已经写了任何配置（仓库或 `autoUpdate` 等设置）的文件读取时原样保留，坏掉的 JSON 只按默认值读取、不覆盖，方便手工修复。想保持空仓库列表，写一条显式设置即可（例如 `"autoUpdate": false`）。
+- **默认配置**：文件不存在又迁移不到仓库、或旧文件本身是空配置（`{}`、`{"version":1}`，没有任何仓库和设置）时，第一次读取会把它写成默认配置——`skillRepositories` 为**空列表**（发布物里不带任何仓库地址，仓库由使用者自己配置），`autoUpdate`/`autoSyncPresets` 为 `true`、`updateIntervalMinutes` 为 `60`。**升级前配置为空的老 profile 因此会直接变成默认配置**；已经写了任何配置（仓库或 `autoUpdate` 等设置）的文件读取时原样保留，坏掉的 JSON 只按默认值读取、不覆盖，方便手工修复。想保持空仓库列表，写一条显式设置即可（例如 `"autoUpdate": false`）。
 - 每个 `targetDir` 都是一个发现根：从**仓库根**（depth 0）开始递归，仓库根自己的 `SKILL.md` 和任意深度的技能包都会进目录，不受 `minDepth` 限制；`maxDepth` 仍然生效，`ignoreDirs` 照旧跳过。
 - 配置仓库的 rank 是 90，优先于项目级/用户级技能根；同一文件同时通过软链接（如 `~/.dsh/skills -> <checkout>`）被两个根看到时，按真实路径去重，只保留 rank 更小的那份。
 - 定时更新：激活 5 分钟后第一次，之后每隔 `updateIntervalMinutes`（默认 60，可设 5–1440）执行 clone 或 `fetch` + `merge --ff-only`，再 `submodule sync --recursive` + `submodule update --init --recursive`；只有提交或子模块真的变了才刷新技能目录。
@@ -351,7 +351,7 @@ DSH 的预设除了目录版，还可能来自 Cordis 声明（随包内置的 `
 | `extraAgentsFiles` | `[]` | 全局视图额外暴露的 AGENTS.md 类绝对路径 |
 | `scanNestedAgents` | `false` | 全局视图递归寻找嵌套 AGENTS.md |
 | `nestedDepth` | `3` | 全局视图递归深度 |
-| `defaultRepoUrl` | `https://github.com/xi4z/skills` | 新预设的默认仓库地址 |
+| `defaultRepoUrl` | `https://github.com/xi4z/Agents` | 新预设的默认仓库地址 |
 | `defaultBranch` | `Agent` | 新预设的默认分支 |
 | `updateCheck` | `true` | 后台定时检查发布版本 |
 | `updateCheckIntervalHours` | `6` | 两次自动检查之间的小时数（1–168） |
