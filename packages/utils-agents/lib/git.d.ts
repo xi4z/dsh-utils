@@ -60,6 +60,43 @@ export declare function saveRepoConfig(ctx: Context, preset: PresetInfo, options
 export declare function saveRepoKey(preset: PresetInfo, key: string): Promise<KeyStatus>;
 /** Synchronize the configured repository into the preset skills directory. */
 export declare function syncRepo(ctx: Context, preset: PresetInfo, options: Options): Promise<RepoView>;
+/** One submodule refresh outcome. */
+export interface SubmoduleRefresh {
+    /** False when a git submodule command failed. */
+    readonly ok: boolean;
+    /** True when a submodule was cloned, moved or checked out. */
+    readonly changed: boolean;
+    /** Suffix to append to the sync record message; empty when nothing failed. */
+    readonly message: string;
+}
+/**
+ * Refresh submodules after a clone or a fast-forward.
+ *
+ * The batch pass is `sync --recursive` + `update --init --recursive`: it
+ * registers URLs, clones missing submodules (including ones the upstream commit
+ * just added) and moves nested checkouts to the pinned commits. A submodule the
+ * batch pass left uninitialized (a failed fetch, a partial checkout) is retried
+ * one path at a time, so one broken entry does not hide the rest. When a Deploy
+ * Key is configured, that retry also rewrites HTTPS submodule URLs to SSH for
+ * hosts that accept deploy keys; the normal pass keeps HTTPS so a public
+ * submodule is not forced through a key scoped to the superproject.
+ * @param ctx - plugin context for warnings.
+ * @param target - the superproject checkout.
+ * @param keyFile - deploy key used for the retry, or undefined.
+ * @returns whether the pass succeeded, whether it changed anything, and a message suffix.
+ */
+export declare function refreshSubmodules(ctx: Context, target: string, keyFile: string | undefined): Promise<SubmoduleRefresh>;
+/**
+ * Rewrite HTTPS submodule URLs to SSH for hosts that accept a Deploy Key.
+ * Only the fallback retry uses these pairs, so a public submodule keeps its
+ * HTTPS URL on the normal pass.
+ * @param urls - `submodule.<name>.url` values from `.gitmodules`.
+ * @returns deduped `https://…` → `git@host:path` pairs.
+ */
+export declare function submoduleSshOverrides(urls: readonly string[]): {
+    from: string;
+    to: string;
+}[];
 /** Inspect the target checkout. */
 export declare function targetStatus(ctx: Context, preset: PresetInfo, state: RepoState): Promise<TargetStatus>;
 /** The SSH identity for one preset. */

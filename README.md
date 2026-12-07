@@ -187,7 +187,7 @@ node -p "require('/root/.dsh/profiles/web/node_modules/@xi4z/dsh-utils-remote/pa
 - **默认配置**：文件不存在又迁移不到仓库、或旧文件本身是空配置（`{}`、`{"version":1}`，没有任何仓库和设置）时，第一次读取会把它写成默认配置——`skillRepositories` 为**空列表**（发布物里不带任何仓库地址，仓库由使用者自己配置），`autoUpdate`/`autoSyncPresets` 为 `true`、`updateIntervalMinutes` 为 `60`。**升级前配置为空的老 profile 因此会直接变成默认配置**；已经写了任何配置（仓库或 `autoUpdate` 等设置）的文件读取时原样保留，坏掉的 JSON 只按默认值读取、不覆盖，方便手工修复。想保持空仓库列表，写一条显式设置即可（例如 `"autoUpdate": false`）。
 - 每个 `targetDir` 都是一个发现根：从**仓库根**（depth 0）开始递归，仓库根自己的 `SKILL.md` 和任意深度的技能包都会进目录，不受 `minDepth` 限制；`maxDepth` 仍然生效，`ignoreDirs` 照旧跳过。
 - 配置仓库的 rank 是 90，优先于项目级/用户级技能根；同一文件同时通过软链接（如 `~/.dsh/skills -> <checkout>`）被两个根看到时，按真实路径去重，只保留 rank 更小的那份。
-- 定时更新：激活 5 分钟后第一次，之后每隔 `updateIntervalMinutes`（默认 60，可设 5–1440）执行 clone 或 `fetch` + `merge --ff-only`，再 `submodule sync --recursive` + `submodule update --init --recursive`；只有提交或子模块真的变了才刷新技能目录。
+- 定时更新：激活 5 分钟后第一次，之后每隔 `updateIntervalMinutes`（默认 60，可设 5–1440）执行 clone 或 `fetch` + `merge --ff-only`，再 `submodule sync --recursive` + `submodule update --init --recursive`；**上游新增的子模块在同一轮 `--init`**，批量命令后仍未初始化的会按路径逐个再 `update --init --recursive` 一次（配了 Deploy Key 时这次重试把 HTTPS 子模块地址重写成 SSH）；只有提交或子模块真的变了才刷新技能目录。
 - 预设同步：**仓库是唯一事实来源**。`autoSyncPresets`（默认 `true`）为真时，每次定时更新后对**列表里每个仓库**执行：
   - `new` / `update`：复制到 `$DSH_HOME/.agent-presets/<id>/` 并立即注册成宿主预设，`same` 不重写；
   - 仓库里已删除、且本机存在同一预设（`shared-presets.json` 清单记录过，或内容本来就一致而被自动登记）的：删除本机 `<id>` 目录并注销；
@@ -225,7 +225,7 @@ node -p "require('/root/.dsh/profiles/web/node_modules/@xi4z/dsh-utils-remote/pa
 
 - 目标 `<preset>/skills/<targetSubdir>` 不存在：`git clone --depth 1 --branch <branch> --single-branch`；
 - 已存在：必须是同一仓库的 checkout、当前分支等于配置分支；`fetch` + `merge --ff-only`，浅克隆首次同步会 `--unshallow`；
-- 子模块可选：`git submodule sync --recursive` + `update --init --recursive`，失败只记 warning；
+- 子模块可选：`git submodule sync --recursive` + `git submodule update --init --recursive`；上游新增的子模块会在同一轮初始化，批量命令后仍未初始化的按路径再 `update --init --recursive` 一次（配了 Deploy Key 时这次重试把 HTTPS 子模块地址重写成 SSH），失败只记 warning；
 - 不 reset、不 force、不推送。
 
 Deploy Key 按预设保存到 `$DSH_HOME/storages/dsh-utils-agents/<preset>.key`（600），接口不回显；也可以填「密钥路径」指向已有私钥。公开 `https://` / `file://` 可免密钥。

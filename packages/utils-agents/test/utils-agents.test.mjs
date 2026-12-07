@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { Config, apply, inject, name, ROUTE_PATHS } from '../lib/index.js'
 import { updateSkillRepositories } from '../lib/global-repo.js'
+import { submoduleSshOverrides } from '../lib/git.js'
 import { autoSyncSharedPresets, sharedManifestPath } from '../lib/shared.js'
 import { createUpdateChecker, installCommand, parseGitSpec } from '../lib/update.js'
 import { normalizeOptions } from '../lib/util.js'
@@ -571,6 +572,23 @@ test('reads a GitHub repository and ref out of every git spec form', () => {
   assert.equal(parseGitSpec('@xi4z/dsh-utils'), null)
 })
 
+test('rewrites HTTPS submodule URLs to SSH for Deploy Key hosts only', () => {
+  assert.deepEqual(submoduleSshOverrides([
+    'https://github.com/example/skills.git',
+    'https://github.com/example/skills',
+    'https://github.com/example/other.git',
+    'ssh://git@github.com/example/skills.git',
+    'git@github.com:example/skills.git',
+    'https://example.com/example/skills.git',
+  ]), [
+    { from: 'https://github.com/example/skills', to: 'git@github.com:example/skills' },
+    { from: 'https://github.com/example/other', to: 'git@github.com:example/other' },
+  ])
+  assert.deepEqual(submoduleSshOverrides(['file:///tmp/skills.git', 'https://gitee.com/team/skills.git']), [
+    { from: 'https://gitee.com/team/skills', to: 'git@gitee.com:team/skills' },
+  ])
+})
+
 test('syncs a local Git repository into the preset skills directory twice', async (t) => {
   const { connection, root, preset } = await setup(t)
   const origin = await createRepo(join(root, 'origin'), 'from-repo')
@@ -596,6 +614,46 @@ test('syncs a local Git repository into the preset skills directory twice', asyn
   const again = await call(connection, ROUTE_PATHS.sync, { method: 'POST', body: { presetId: 'demo' } })
   assert.equal(again.response.status, 200, JSON.stringify(again.body))
   assert.match(again.body.state.lastSync.message, /快进/)
+})
+
+test('initializes a submodule the upstream adds after the first sync', async (t) => {
+  const { connection, root, preset } = await setup(t)
+  const savedProtocol = process.env.GIT_ALLOW_PROTOCOL
+  process.env.GIT_ALLOW_PROTOCOL = 'file'
+  t.after(() => {
+    if (savedProtocol === undefined) delete process.env.GIT_ALLOW_PROTOCOL
+    else process.env.GIT_ALLOW_PROTOCOL = savedProtocol
+  })
+
+  const subOrigin = join(root, 'late-sub-origin')
+  await mkdir(join(subOrigin, 'bundle'), { recursive: true })
+  await writeFile(join(subOrigin, 'bundle', 'SKILL.md'), '---\nname: late-skill\ndescription: late submodule skill\n---\n\n# late\n')
+  await git(['init', '--quiet', '--initial-branch=main'], subOrigin)
+  await git(['add', '--all'], subOrigin)
+  await git(['commit', '--quiet', '-m', 'late sub initial'], subOrigin)
+
+  const origin = await createRepo(join(root, 'late-origin'), 'from-repo')
+  const configured = await call(connection, ROUTE_PATHS.repo, {
+    method: 'POST',
+    body: { presetId: 'demo', repoUrl: 'file://' + origin, branch: 'main', targetSubdir: 'repo', recurseSubmodules: true },
+  })
+  assert.equal(configured.response.status, 200, JSON.stringify(configured.body))
+  const first = await call(connection, ROUTE_PATHS.sync, { method: 'POST', body: { presetId: 'demo' } })
+  assert.equal(first.response.status, 200, JSON.stringify(first.body))
+
+  await git(['-c', 'protocol.file.allow=always', 'submodule', 'add', 'file://' + subOrigin, 'vendor/late'], origin)
+  await git(['add', '--all'], origin)
+  await git(['commit', '--quiet', '-m', 'add the late submodule'], origin)
+
+  const second = await call(connection, ROUTE_PATHS.sync, { method: 'POST', body: { presetId: 'demo' } })
+  assert.equal(second.response.status, 200, JSON.stringify(second.body))
+  assert.equal(second.body.state.lastSync.ok, true, JSON.stringify(second.body.state.lastSync))
+  assert.match(second.body.state.lastSync.message, /快进/)
+  assert.equal(
+    await readFile(join(preset, 'skills', 'repo', 'vendor', 'late', 'bundle', 'SKILL.md'), 'utf8').then(() => true),
+    true,
+    'the newly added submodule is initialized',
+  )
 })
 
 async function createSharedRepo(dir, ids = ['team'], layout = ['.dsh', 'preset']) {
@@ -973,6 +1031,27 @@ test('refreshes configured Skill repositories and their submodules', async (t) =
   assert.equal(second[0].ok, true)
   assert.equal(second[0].changed, false)
   assert.match(second[0].message, /最新/)
+
+  // A submodule the upstream adds later is initialized by the next refresh.
+  const lateOrigin = join(root, 'late-origin')
+  await mkdir(join(lateOrigin, 'nested'), { recursive: true })
+  await writeFile(join(lateOrigin, 'nested', 'SKILL.md'), '---\nname: late-skill\ndescription: late skill\n---\n\n# late\n')
+  await git(['init', '--quiet', '--initial-branch=main'], lateOrigin)
+  await git(['add', '--all'], lateOrigin)
+  await git(['commit', '--quiet', '-m', 'late initial'], lateOrigin)
+  await git(['-c', 'protocol.file.allow=always', 'submodule', 'add', 'file://' + lateOrigin, 'vendor/late'], superOrigin)
+  await git(['add', '--all'], superOrigin)
+  await git(['commit', '--quiet', '-m', 'add the late submodule'], superOrigin)
+
+  const third = await updateSkillRepositories(ctx)
+  assert.equal(third[0].ok, true, JSON.stringify(third[0]))
+  assert.equal(third[0].changed, true)
+  assert.equal(
+    await readFile(join(target, 'vendor', 'late', 'nested', 'SKILL.md'), 'utf8').then(() => true),
+    true,
+    'the newly added submodule is initialized',
+  )
+  assert.equal(await git(['-C', target, 'submodule', 'status', '--recursive']).then((text) => text.split('\n').some((line) => line.startsWith('-'))), false)
 })
 
 test('auto-syncs presets carried by the configured repository', async (t) => {

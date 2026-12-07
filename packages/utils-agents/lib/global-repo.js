@@ -23,7 +23,7 @@
 import { chmod, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, parse, resolve } from 'node:path';
-import { canonicalRepoUrl, cloneUrlFor, globalKeyPath, runGit, validateBranch, validateRepoUrl, } from './git.js';
+import { canonicalRepoUrl, cloneUrlFor, globalKeyPath, refreshSubmodules, runGit, validateBranch, validateRepoUrl, } from './git.js';
 import { IGNORED_DIRS, AgentsError, directoryOf, dshHome, errorMessage, exists, expandAbsolute, isInside, walkFiles, } from './util.js';
 import { defaultSkillRepository, readUtilsConfig, writeUtilsConfig, } from './utils-config.js';
 /** Legacy deploy-key file name; never returned to the browser. */
@@ -312,21 +312,10 @@ async function syncRepository(ctx, state, options) {
     }
     let ok = true;
     if (state.recurseSubmodules) {
-        const sync = await runGit(['-C', target, 'submodule', 'sync', '--recursive'], undefined, key.file);
-        if (sync.code !== 0) {
-            ok = false;
-            message += '；子模块 sync 失败';
-            ctx.logger.warn('utils-agents: shared submodule sync failed: ' + sync.stderr.trim());
-        }
-        const update = await runGit(['-C', target, 'submodule', 'update', '--init', '--recursive'], undefined, key.file);
-        if (update.code !== 0) {
-            ok = false;
-            message += '；子模块 update 失败';
-            ctx.logger.warn('utils-agents: shared submodule update failed: ' + update.stderr.trim());
-        }
-        else if (update.stdout.trim() !== '') {
-            changed = true;
-        }
+        const refreshed = await refreshSubmodules(ctx, target, key.file);
+        ok = refreshed.ok;
+        changed = changed || refreshed.changed;
+        message += refreshed.message;
     }
     return { target: await targetStatus(ctx, state), message, changed, skipped: false, ok };
 }

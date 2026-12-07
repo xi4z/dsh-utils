@@ -221,18 +221,9 @@ export async function syncRepo(ctx: Context, preset: PresetInfo, options: Option
 
   let ok = true
   if (state.recurseSubmodules) {
-    const sync = await runGit(['-C', target, 'submodule', 'sync', '--recursive'], undefined, key.file)
-    if (sync.code !== 0) {
-      ok = false
-      message += '；子模块 sync 失败'
-      ctx.logger.warn('utils-agents: submodule sync failed: ' + sync.stderr.trim())
-    }
-    const update = await runGit(['-C', target, 'submodule', 'update', '--init', '--recursive'], undefined, key.file)
-    if (update.code !== 0) {
-      ok = false
-      message += '；子模块 update 失败'
-      ctx.logger.warn('utils-agents: submodule update failed: ' + update.stderr.trim())
-    }
+    const refreshed = await refreshSubmodules(ctx, target, key.file)
+    ok = refreshed.ok
+    message += refreshed.message
   }
 
   const status = await targetStatus(ctx, preset, state)
@@ -246,6 +237,133 @@ export async function syncRepo(ctx: Context, preset: PresetInfo, options: Option
   const next = { ...state, lastSync: record }
   await saveRepoState(preset, next)
   return { state: next, target, status, key: await keyStatus(preset, next) }
+}
+
+/** One submodule refresh outcome. */
+export interface SubmoduleRefresh {
+  /** False when a git submodule command failed. */
+  readonly ok: boolean
+  /** True when a submodule was cloned, moved or checked out. */
+  readonly changed: boolean
+  /** Suffix to append to the sync record message; empty when nothing failed. */
+  readonly message: string
+}
+
+/**
+ * Refresh submodules after a clone or a fast-forward.
+ *
+ * The batch pass is `sync --recursive` + `update --init --recursive`: it
+ * registers URLs, clones missing submodules (including ones the upstream commit
+ * just added) and moves nested checkouts to the pinned commits. A submodule the
+ * batch pass left uninitialized (a failed fetch, a partial checkout) is retried
+ * one path at a time, so one broken entry does not hide the rest. When a Deploy
+ * Key is configured, that retry also rewrites HTTPS submodule URLs to SSH for
+ * hosts that accept deploy keys; the normal pass keeps HTTPS so a public
+ * submodule is not forced through a key scoped to the superproject.
+ * @param ctx - plugin context for warnings.
+ * @param target - the superproject checkout.
+ * @param keyFile - deploy key used for the retry, or undefined.
+ * @returns whether the pass succeeded, whether it changed anything, and a message suffix.
+ */
+export async function refreshSubmodules(ctx: Context, target: string, keyFile: string | undefined): Promise<SubmoduleRefresh> {
+  let changed = false
+  let message = ''
+  const sync = await runGit(['-C', target, 'submodule', 'sync', '--recursive'], undefined, keyFile)
+  if (sync.code !== 0) {
+    message += '；子模块 sync 失败'
+    ctx.logger.warn('utils-agents: submodule sync failed: ' + sync.stderr.trim())
+  }
+  const update = await runGit(['-C', target, 'submodule', 'update', '--init', '--recursive'], undefined, keyFile)
+  const batchFailed = update.code !== 0
+  if (batchFailed) {
+    message += '；子模块 update 失败'
+    ctx.logger.warn('utils-agents: submodule update failed: ' + update.stderr.trim())
+  } else if (update.stdout.trim() !== '') {
+    changed = true
+  }
+
+  // A new submodule upstream, a failed clone or a partial checkout can leave
+  // entries uninitialized even when the batch command exited zero. Retry those
+  // paths one by one so one broken entry does not hide the rest.
+  const status = await runGit(['-C', target, 'submodule', 'status', '--recursive'], undefined, keyFile)
+  const pending = status.code === 0 ? uninitializedSubmodules(status.stdout) : []
+  const overrides = keyFile === undefined
+    ? []
+    : submoduleSshOverrides(await submoduleUrls(target))
+      .flatMap((pair) => ['-c', 'url.' + pair.to + '.insteadOf=' + pair.from])
+  let resolved = 0
+  for (const path of pending) {
+    const single = await runGit([...overrides, '-C', target, 'submodule', 'update', '--init', '--recursive', '--', path], undefined, keyFile)
+    if (single.code !== 0) {
+      message += '；子模块 ' + path + ' 初始化失败'
+      ctx.logger.warn('utils-agents: submodule ' + path + ' initialization failed: ' + single.stderr.trim())
+    } else {
+      resolved += 1
+      changed = true
+      if (overrides.length > 0) message += '；已用 Deploy Key 初始化子模块 ' + path
+    }
+  }
+
+  const after = pending.length === 0
+    ? status
+    : await runGit(['-C', target, 'submodule', 'status', '--recursive'], undefined, keyFile)
+  const remaining = after.code === 0 ? uninitializedSubmodules(after.stdout) : []
+  // A batch failure is excused only when the retry finished the entries it missed.
+  const ok = sync.code === 0 && remaining.length === 0 && (!batchFailed || (pending.length > 0 && resolved === pending.length))
+  return { ok, changed, message }
+}
+
+/**
+ * Rewrite HTTPS submodule URLs to SSH for hosts that accept a Deploy Key.
+ * Only the fallback retry uses these pairs, so a public submodule keeps its
+ * HTTPS URL on the normal pass.
+ * @param urls - `submodule.<name>.url` values from `.gitmodules`.
+ * @returns deduped `https://…` → `git@host:path` pairs.
+ */
+export function submoduleSshOverrides(urls: readonly string[]): { from: string; to: string }[] {
+  const pairs: { from: string; to: string }[] = []
+  const seen = new Set<string>()
+  for (const raw of urls) {
+    const match = /^https:\/\/([^/\s]+)\/(.+?)(?:\.git)?$/i.exec(raw.trim())
+    if (match === null) continue
+    const host = match[1].toLowerCase()
+    if (!SSH_HOSTS.has(host)) continue
+    const path = match[2].replace(/\/+$/, '')
+    if (path === '') continue
+    const from = 'https://' + match[1] + '/' + path
+    if (seen.has(from)) continue
+    seen.add(from)
+    pairs.push({ from, to: 'git@' + host + ':' + path })
+  }
+  return pairs
+}
+
+/** Read the submodule URLs declared by the current checkout. */
+async function submoduleUrls(target: string): Promise<string[]> {
+  let text: string
+  try {
+    text = await readFile(join(target, '.gitmodules'), 'utf8')
+  } catch {
+    return []
+  }
+  const urls: string[] = []
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^\s*url\s*=\s*(.+?)\s*$/.exec(line)
+    if (match !== null && match[1] !== '') urls.push(match[1])
+  }
+  return urls
+}
+
+/** Parse `git submodule status --recursive` for paths that are not initialized. */
+function uninitializedSubmodules(stdout: string): string[] {
+  const paths: string[] = []
+  for (const line of stdout.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('-')) continue
+    const match = /^-[0-9a-f]+\s+(.+?)(?:\s+\(.+\))?$/i.exec(trimmed)
+    if (match !== null && match[1] !== '') paths.push(match[1])
+  }
+  return paths
 }
 
 /** Inspect the target checkout. */
