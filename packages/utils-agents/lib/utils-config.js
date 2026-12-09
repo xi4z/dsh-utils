@@ -3,14 +3,19 @@
  *
  * The document is the one place the bundle keeps operator-editable settings:
  *
- * - `skillRepositories`: the Skill checkouts that are scanned from their own
- *   repository root and refreshed on a timer;
+ * - `skillRepositories`: the Skill checkouts whose `Skills` directory is
+ *   scanned and that are refreshed on a timer;
  * - `autoUpdate` / `updateIntervalMinutes`: whether (and how often) the timer
  *   pulls those checkouts together with their submodules;
  * - `autoSyncPresets`: whether each refresh mirrors the presets a checkout
  *   carries under `.dsh/preset` into the local preset home. The repository is
  *   the only source of truth: a preset it no longer carries is removed locally
  *   as well, and `builtinPresets` are always exempt.
+ *
+ * A configured checkout may also carry `utils.config` at its root. That JSON
+ * document uses the same top-level shape plus an optional `skillDiscovery`
+ * section; it fills every field the local document still leaves at its shipped
+ * default, while local non-default values always win.
  *
  * The former single-repository state file
  * (`$DSH_HOME/storages/dsh-utils-ui.json`) is migrated on first read and left
@@ -29,8 +34,9 @@
  */
 import { randomBytes } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { dshHome, expandAbsolute, } from './util.js';
+import { isAbsolute, join } from 'node:path';
+import { dshHome, errorMessage, expandAbsolute, } from './util.js';
+import { REPO_CONFIG_FILE, readRepoUtilsConfig, } from './repo-config.js';
 /** Version of the on-disk document. */
 export const UTILS_CONFIG_VERSION = 1;
 /** Minutes between two automatic Skill repository refreshes. */
@@ -107,15 +113,39 @@ export function defaultUtilsConfig() {
 /**
  * Read the consolidated configuration.
  *
+ * The local `$DSH_HOME/utils/utils.json` document is the operator layer; an
+ * optional `<checkout>/utils.config` carried by a configured Skill repository
+ * fills every field the local document still leaves at its shipped default.
+ * Local non-default values always win, so a machine-specific edit is never
+ * overwritten by a pull.
+ *
  * A missing file is migrated from the legacy state document when that document
  * carries a repository, and otherwise becomes the shipped default
  * configuration; an empty document is converted to the default and written
  * back, so an upgraded profile ends up with the same document a fresh install
  * gets. A malformed document yields the defaults without destroying the file,
  * so a hand edit can be repaired.
- * @returns the normalized document, whether it existed, and its path.
+ * @returns the effective document, the local layer, and its path.
  */
 export async function readUtilsConfig() {
+    const path = utilsConfigPath();
+    const local = await readLocalUtilsConfig();
+    const layer = await readRepositoryLayer(local.config);
+    const repoDiscovery = layer !== undefined && Object.keys(layer.discovery).length > 0 ? layer.discovery : undefined;
+    return {
+        config: mergeUtilsConfig(local.config, layer),
+        local: local.config,
+        ...(repoDiscovery !== undefined ? { repoDiscovery } : {}),
+        repoErrors: layer?.errors ?? [],
+        existed: local.existed,
+        path,
+    };
+}
+/**
+ * Read the local document, bootstrapping or migrating it exactly as before.
+ * @returns the local configuration and whether the file existed.
+ */
+async function readLocalUtilsConfig() {
     const path = utilsConfigPath();
     let raw;
     try {
@@ -123,15 +153,117 @@ export async function readUtilsConfig() {
     }
     catch (error) {
         if (isAbsent(error))
-            return migrateLegacyConfig(path);
+            return migrateLegacyConfig();
         // Unparsable: report defaults but never overwrite what may be a hand edit.
-        return { config: emptyUtilsConfig(), existed: true, path };
+        return { config: emptyUtilsConfig(), existed: true };
     }
     if (!isEmptyDocument(raw))
-        return { config: normalizeUtilsConfig(raw), existed: true, path };
+        return { config: normalizeUtilsConfig(raw), existed: true };
     const config = defaultUtilsConfig();
     await persistQuietly(config);
-    return { config, existed: true, path };
+    return { config, existed: true };
+}
+/**
+ * Read every configured checkout's `utils.config` and merge them into one base
+ * layer. The first document that names a field wins; later ones only fill
+ * fields still missing.
+ * @param local - the local document naming the checkouts.
+ * @returns the merged layer, or undefined when no checkout carries a document.
+ */
+async function readRepositoryLayer(local) {
+    const errors = [];
+    let merged;
+    for (const repository of local.skillRepositories) {
+        if (repository.repoUrl === '' || !isAbsolute(repository.targetDir))
+            continue;
+        let result;
+        try {
+            result = await readRepoUtilsConfig(repository.targetDir);
+        }
+        catch (error) {
+            errors.push('无法读取 ' + repository.targetDir + '/' + REPO_CONFIG_FILE + '：' + errorMessage(error));
+            continue;
+        }
+        if (result.error !== undefined)
+            errors.push(result.error + '（' + repository.targetDir + '）');
+        if (result.config !== undefined)
+            merged = mergeRepoLayer(merged, result.config);
+    }
+    if (merged === undefined)
+        return errors.length > 0 ? { skillRepositories: [], discovery: {}, errors } : undefined;
+    return { ...merged, errors };
+}
+/**
+ * Fold one parsed document into the layer; already-populated fields stay.
+ * @param current - layer accumulated so far.
+ * @param config - one parsed document.
+ * @returns the merged layer.
+ */
+function mergeRepoLayer(current, config) {
+    const base = current ?? { skillRepositories: [], discovery: {}, errors: [] };
+    return {
+        skillRepositories: base.skillRepositories.length > 0 ? base.skillRepositories : config.skillRepositories,
+        ...(base.autoUpdate !== undefined
+            ? { autoUpdate: base.autoUpdate }
+            : config.autoUpdate !== undefined ? { autoUpdate: config.autoUpdate } : {}),
+        ...(base.autoSyncPresets !== undefined
+            ? { autoSyncPresets: base.autoSyncPresets }
+            : config.autoSyncPresets !== undefined ? { autoSyncPresets: config.autoSyncPresets } : {}),
+        ...(base.updateIntervalMinutes !== undefined
+            ? { updateIntervalMinutes: base.updateIntervalMinutes }
+            : config.updateIntervalMinutes !== undefined ? { updateIntervalMinutes: config.updateIntervalMinutes } : {}),
+        discovery: { ...config.discovery, ...base.discovery },
+        errors: base.errors,
+    };
+}
+/**
+ * Overlay the repository layer under the local values.
+ *
+ * A local field still equal to its shipped default is treated as unset, so the
+ * repository can supply it; any other local value wins. Local repositories
+ * always come first, with repository-provided entries appended when they name
+ * a new checkout.
+ * @param local - the local document.
+ * @param layer - merged repository defaults, when any checkout carries them.
+ * @returns the effective document.
+ */
+function mergeUtilsConfig(local, layer) {
+    if (layer === undefined)
+        return local;
+    const defaults = emptyUtilsConfig();
+    return {
+        version: local.version,
+        skillRepositories: mergeRepositories(local.skillRepositories, layer.skillRepositories),
+        autoUpdate: local.autoUpdate !== defaults.autoUpdate
+            ? local.autoUpdate
+            : (layer.autoUpdate ?? local.autoUpdate),
+        autoSyncPresets: local.autoSyncPresets !== defaults.autoSyncPresets
+            ? local.autoSyncPresets
+            : (layer.autoSyncPresets ?? local.autoSyncPresets),
+        updateIntervalMinutes: local.updateIntervalMinutes !== defaults.updateIntervalMinutes
+            ? local.updateIntervalMinutes
+            : (layer.updateIntervalMinutes ?? local.updateIntervalMinutes),
+    };
+}
+/**
+ * Put local repositories first and append repository-provided ones that are
+ * not already named. Local entries keep their settings on an identity clash.
+ * @param local - repositories from the local document.
+ * @param fromRepo - repositories named by `utils.config`.
+ * @returns the merged list.
+ */
+function mergeRepositories(local, fromRepo) {
+    const merged = [...local];
+    for (const candidate of fromRepo) {
+        if (merged.some((entry) => sameRepositoryIdentity(entry, candidate)))
+            continue;
+        merged.push(candidate);
+    }
+    return merged;
+}
+/** Whether two entries point at the same checkout. */
+function sameRepositoryIdentity(left, right) {
+    return left.repoUrl === right.repoUrl && left.branch === right.branch && left.targetDir === right.targetDir;
 }
 /**
  * Whether a parsed document carries nothing worth keeping: no repository and
@@ -245,10 +377,9 @@ function normalizeSkillRepository(raw) {
  * otherwise the shipped default configuration is used, so an upgraded profile
  * ends up with defaults instead of an empty document. The result is always
  * written back (best effort), and the legacy file is never modified.
- * @param path - the consolidated config path.
- * @returns the migrated snapshot.
+ * @returns the migrated local layer.
  */
-async function migrateLegacyConfig(path) {
+async function migrateLegacyConfig() {
     const config = defaultUtilsConfig();
     try {
         const raw = JSON.parse(await readFile(legacyUtilsStatePath(), 'utf8'));
@@ -260,7 +391,7 @@ async function migrateLegacyConfig(path) {
         // No legacy document, or it is unreadable: keep the shipped default.
     }
     await persistQuietly(config);
-    return { config, existed: false, path };
+    return { config, existed: false };
 }
 /** Clamp one refresh interval to the accepted range. */
 function normalizeInterval(raw) {

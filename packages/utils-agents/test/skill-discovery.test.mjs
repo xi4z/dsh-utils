@@ -175,24 +175,25 @@ test('maxDepth bounds the walk', async () => {
   assert.deepEqual(candidates.map((candidate) => candidate.name), ['reachable'])
 })
 
-test('a configured Skill repository is scanned from its own root', async (t) => {
+test('a configured Skill repository is scanned from its Skills directory', async (t) => {
   const repository = await makeRoot()
-  await writeSkill(repository, [], skillMd('repo-root', 'A skill at the repository root.'))
-  await writeSkill(repository, ['nested', 'bundle'], skillMd('repo-nested', 'A nested repository skill.'))
+  await writeSkill(repository, ['root-skill'], skillMd('repo-root', 'A skill outside Skills.'))
+  await writeSkill(repository, ['Skills'], skillMd('shared-root', 'A skill directly under Skills.'))
+  await writeSkill(repository, ['Skills', 'nested', 'bundle'], skillMd('repo-nested', 'A nested shared skill.'))
   await configureSkillRepository(t, repository)
 
   const { provider } = mount({ includeProjectRoots: false, includeUserRoots: false, watch: false })
   const candidates = await provider.list({})
 
-  assert.deepEqual(candidates.map((candidate) => candidate.name).sort(), ['repo-nested', 'repo-root'])
-  const root = candidates.find((candidate) => candidate.name === 'repo-root')
+  assert.deepEqual(candidates.map((candidate) => candidate.name).sort(), ['repo-nested', 'shared-root'])
+  const root = candidates.find((candidate) => candidate.name === 'shared-root')
   assert.equal(root.rank, 90, 'the configured checkout outranks inferred roots')
   assert.equal(root.source, 'custom')
 })
 
 test('includeSkillRepositories false leaves the configured checkout out', async (t) => {
   const repository = await makeRoot()
-  await writeSkill(repository, [], skillMd('repo-root', 'A skill at the repository root.'))
+  await writeSkill(repository, ['Skills', 'bundle'], skillMd('repo-root', 'A skill under Skills.'))
   await configureSkillRepository(t, repository)
 
   const { provider } = mount({ includeProjectRoots: false, includeUserRoots: false, includeSkillRepositories: false, watch: false })
@@ -201,7 +202,7 @@ test('includeSkillRepositories false leaves the configured checkout out', async 
 
 test('a checkout reachable through a symlinked root is contributed once', async (t) => {
   const repository = await makeRoot()
-  await writeSkill(repository, ['bundle'], skillMd('only-skill', 'One skill, two roots.'))
+  await writeSkill(repository, ['Skills', 'bundle'], skillMd('only-skill', 'One skill, two roots.'))
   await configureSkillRepository(t, repository)
   const link = join(dshHomeDir, 'skills-link-' + Math.random().toString(36).slice(2))
   await symlink(repository, link, 'dir')
@@ -238,13 +239,66 @@ test('.dsh is always skipped even when ignoreDirs omits it', async () => {
 test('a configured Skill repository never publishes .dsh/preset skills', async (t) => {
   const repository = await makeRoot()
   await writeSkill(repository, ['.dsh', 'preset', 'code', 'skills', 'ponytail'], skillMd('ponytail', 'Preset-only skill.'))
-  await writeSkill(repository, ['root-skill'], skillMd('root-skill', 'Repository root skill.'))
+  await writeSkill(repository, ['Skills', '.dsh', 'preset', 'code', 'skills', 'nested'], skillMd('nested', 'Nested preset-only skill.'))
+  await writeSkill(repository, ['Skills', 'root-skill'], skillMd('root-skill', 'Shared skill.'))
   await configureSkillRepository(t, repository)
 
   const { provider } = mount({ includeProjectRoots: false, includeUserRoots: false, watch: false })
   const candidates = await provider.list({})
 
   assert.deepEqual(candidates.map((candidate) => candidate.name), ['root-skill'])
+})
+
+test('utils.config supplies discovery defaults under the local row settings', async (t) => {
+  const repository = await makeRoot()
+  await writeSkill(repository, ['Skills', 'inside'], skillMd('inside', 'Inside Skills.'))
+  const extras = await makeRoot()
+  await writeSkill(extras, ['container', 'extra'], skillMd('extra-skill', 'From the repository extra root.'))
+  await writeFile(join(repository, 'utils.config'), JSON.stringify({
+    maxDepth: 2,
+    skillDiscovery: { extraRoots: [extras] },
+  }), 'utf8')
+  await configureSkillRepository(t, repository)
+
+  // Local booleans stay at their shipped default, so the repository defaults
+  // are not needed for them; extraRoots is empty locally and comes from the file.
+  const { provider } = mount({ includeProjectRoots: false, includeUserRoots: false, watch: false })
+  const candidates = await provider.list({})
+
+  assert.deepEqual(candidates.map((candidate) => candidate.name).sort(), ['extra-skill', 'inside'])
+})
+
+test('non-default local discovery settings win over utils.config', async (t) => {
+  const repository = await makeRoot()
+  await writeSkill(repository, ['Skills', 'inside'], skillMd('inside', 'Inside Skills.'))
+  const repoExtra = await makeRoot()
+  await writeSkill(repoExtra, ['bundle'], skillMd('repo-extra', 'Repository extra root.'))
+  await writeFile(join(repository, 'utils.config'), JSON.stringify({
+    skillDiscovery: { extraRoots: [repoExtra] },
+  }), 'utf8')
+  await configureSkillRepository(t, repository)
+
+  const localExtra = await makeRoot()
+  await writeSkill(localExtra, ['container', 'bundle'], skillMd('local-extra', 'Local extra root.'))
+  const { provider } = mount({
+    includeProjectRoots: false,
+    includeUserRoots: false,
+    watch: false,
+    extraRoots: [localExtra],
+  })
+  const candidates = await provider.list({})
+
+  assert.deepEqual(candidates.map((candidate) => candidate.name).sort(), ['inside', 'local-extra'])
+})
+
+test('a malformed utils.config does not break discovery', async (t) => {
+  const repository = await makeRoot()
+  await writeSkill(repository, ['Skills', 'inside'], skillMd('inside', 'Inside Skills.'))
+  await writeFile(join(repository, 'utils.config'), '{ not json', 'utf8')
+  await configureSkillRepository(t, repository)
+
+  const { provider } = mount({ includeProjectRoots: false, includeUserRoots: false, watch: false })
+  assert.deepEqual((await provider.list({})).map((candidate) => candidate.name), ['inside'])
 })
 
 test('a candidate carries provider, source, rank, locator, and resource base', async () => {

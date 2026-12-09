@@ -8,6 +8,7 @@ import { promisify } from 'node:util'
 import { Config, apply, inject, name, ROUTE_PATHS } from '../lib/index.js'
 import { updateSkillRepositories } from '../lib/global-repo.js'
 import { submoduleSshOverrides } from '../lib/git.js'
+import { readUtilsConfig } from '../lib/utils-config.js'
 import { autoSyncSharedPresets, sharedManifestPath } from '../lib/shared.js'
 import { createUpdateChecker, installCommand, parseGitSpec } from '../lib/update.js'
 import { normalizeOptions } from '../lib/util.js'
@@ -950,6 +951,144 @@ test('reports defaults for a malformed document without overwriting it', async (
   assert.equal(view.response.status, 200, JSON.stringify(view.body))
   assert.equal(view.body.state.repoUrl, '')
   assert.equal(await readFile(join(home, 'utils', 'utils.json'), 'utf8'), '{ not json', 'a malformed document stays repairable')
+})
+
+test('merges a checkout utils.config under the local document', async (t) => {
+  const { root, home } = await setup(t)
+  const checkout = join(root, 'shared-with-config')
+  await mkdir(checkout, { recursive: true })
+  await writeFile(join(checkout, 'utils.config'), JSON.stringify({
+    autoUpdate: false,
+    autoSyncPresets: false,
+    updateIntervalMinutes: 30,
+    skillDiscovery: { maxDepth: 4 },
+  }, null, 2) + '\n')
+  await mkdir(join(home, 'utils'), { recursive: true })
+  await writeFile(join(home, 'utils', 'utils.json'), JSON.stringify({
+    version: 1,
+    skillRepositories: [{
+      repoUrl: 'file://' + checkout,
+      branch: 'main',
+      targetDir: checkout,
+      keyPath: '',
+      recurseSubmodules: false,
+      lastSync: null,
+    }],
+  }, null, 2) + '\n')
+
+  const snapshot = await readUtilsConfig()
+  assert.equal(snapshot.config.autoUpdate, false)
+  assert.equal(snapshot.config.autoSyncPresets, false)
+  assert.equal(snapshot.config.updateIntervalMinutes, 30)
+  assert.equal(snapshot.local.autoUpdate, true, 'the local layer keeps its defaults')
+  assert.equal(snapshot.repoDiscovery.maxDepth, 4)
+  assert.deepEqual(snapshot.repoErrors, [])
+})
+
+test('non-default local settings win over a checkout utils.config', async (t) => {
+  const { root, home } = await setup(t)
+  const checkout = join(root, 'shared-local-wins')
+  await mkdir(checkout, { recursive: true })
+  await writeFile(join(checkout, 'utils.config'), JSON.stringify({
+    autoUpdate: false,
+    updateIntervalMinutes: 30,
+  }, null, 2) + '\n')
+  await mkdir(join(home, 'utils'), { recursive: true })
+  await writeFile(join(home, 'utils', 'utils.json'), JSON.stringify({
+    version: 1,
+    autoUpdate: true,
+    updateIntervalMinutes: 15,
+    skillRepositories: [{
+      repoUrl: 'file://' + checkout,
+      branch: 'main',
+      targetDir: checkout,
+      keyPath: '',
+      recurseSubmodules: false,
+      lastSync: null,
+    }],
+  }, null, 2) + '\n')
+
+  const snapshot = await readUtilsConfig()
+  assert.equal(snapshot.config.updateIntervalMinutes, 15, 'a non-default local value wins')
+  assert.equal(snapshot.config.autoUpdate, false, 'a local value still at its default lets the checkout supply it')
+})
+
+test('a checkout utils.config can add repositories without replacing local ones', async (t) => {
+  const { root, home } = await setup(t)
+  const checkout = join(root, 'shared-adds-repos')
+  const companion = join(root, 'companion-checkout')
+  await mkdir(checkout, { recursive: true })
+  await writeFile(join(checkout, 'utils.config'), JSON.stringify({
+    skillRepositories: [{
+      repoUrl: 'file://' + join(root, 'companion.git'),
+      branch: 'main',
+      targetDir: companion,
+      recurseSubmodules: false,
+    }],
+  }, null, 2) + '\n')
+  await mkdir(join(home, 'utils'), { recursive: true })
+  await writeFile(join(home, 'utils', 'utils.json'), JSON.stringify({
+    version: 1,
+    skillRepositories: [{
+      repoUrl: 'file://' + checkout,
+      branch: 'main',
+      targetDir: checkout,
+      keyPath: '',
+      recurseSubmodules: false,
+      lastSync: null,
+    }],
+  }, null, 2) + '\n')
+
+  const snapshot = await readUtilsConfig()
+  assert.deepEqual(snapshot.config.skillRepositories.map((entry) => entry.targetDir), [checkout, companion])
+  assert.deepEqual(snapshot.local.skillRepositories.map((entry) => entry.targetDir), [checkout])
+})
+
+test('reports a malformed checkout utils.config without failing the read', async (t) => {
+  const { root, home } = await setup(t)
+  const checkout = join(root, 'shared-bad-config')
+  await mkdir(checkout, { recursive: true })
+  await writeFile(join(checkout, 'utils.config'), '{ not json\n')
+  await mkdir(join(home, 'utils'), { recursive: true })
+  await writeFile(join(home, 'utils', 'utils.json'), JSON.stringify({
+    version: 1,
+    skillRepositories: [{
+      repoUrl: 'file://' + checkout,
+      branch: 'main',
+      targetDir: checkout,
+      keyPath: '',
+      recurseSubmodules: false,
+      lastSync: null,
+    }],
+  }))
+
+  const snapshot = await readUtilsConfig()
+  assert.equal(snapshot.config.autoUpdate, true)
+  assert.equal(snapshot.repoErrors.length, 1)
+  assert.match(snapshot.repoErrors[0], /utils\.config/)
+})
+
+test('counts shared skills under the checkout Skills directory', async (t) => {
+  const { connection, root, home } = await setup(t)
+  const origin = join(root, 'count-origin')
+  await mkdir(join(origin, 'Skills', 'shared-one'), { recursive: true })
+  await mkdir(join(origin, 'outside'), { recursive: true })
+  await writeFile(join(origin, 'Skills', 'shared-one', 'SKILL.md'), '---\nname: shared-one\ndescription: shared\n---\n\n# shared\n')
+  await writeFile(join(origin, 'outside', 'SKILL.md'), '---\nname: outside\ndescription: outside\n---\n\n# outside\n')
+  await git(['init', '--quiet', '--initial-branch=main'], origin)
+  await git(['add', '--all'], origin)
+  await git(['commit', '--quiet', '-m', 'initial'], origin)
+
+  const target = join(home, 'count-checkout')
+  const saved = await call(connection, ROUTE_PATHS.sharedRepo, {
+    method: 'POST',
+    body: { repoUrl: 'file://' + origin, branch: 'main', targetDir: target, recurseSubmodules: false },
+  })
+  assert.equal(saved.response.status, 200, JSON.stringify(saved.body))
+  const pulled = await call(connection, ROUTE_PATHS.sharedPull, { method: 'POST', body: {} })
+  assert.equal(pulled.response.status, 200, JSON.stringify(pulled.body))
+  assert.equal(pulled.body.target.skills, 1, 'only Skills/ counts as shared skills')
+  assert.equal(await readFile(join(target, 'outside', 'SKILL.md'), 'utf8').then(() => true), true, 'the rest of the checkout still clones')
 })
 
 test('bootstraps defaults when the legacy document carries no repository', async (t) => {

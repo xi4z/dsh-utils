@@ -3,9 +3,12 @@
  * skill folders.
  *
  * The provider adds nested skill bundles (depth >= `minDepth`) to the skill
- * catalog, leaving depth-1 discovery to the built-in filesystem provider. It
- * used to be the separate `@xi4z/dsh-utils-main` component; the bundle now
- * mounts it as part of `@xi4z/dsh-utils-utils-agents`.
+ * catalog, leaving depth-1 discovery to the built-in filesystem provider. A
+ * configured Skill repository contributes its `<checkout>/Skills` directory
+ * as a root (depth 0 there), and discovery defaults may come from the
+ * checkout's own `utils.config`. It used to be the separate
+ * `@xi4z/dsh-utils-main` component; the bundle now mounts it as part of
+ * `@xi4z/dsh-utils-utils-agents`.
  *
  * @module @xi4z/dsh-utils-utils-agents/skill-discovery
  */

@@ -73,7 +73,7 @@ export const Config = z.object({
     includeUserRoots: z.boolean().default(SKILL_DISCOVERY_DEFAULTS.includeUserRoots)
         .description('扫描用户级技能根。').volatile(),
     includeSkillRepositories: z.boolean().default(SKILL_DISCOVERY_DEFAULTS.includeSkillRepositories)
-        .description('把 $DSH_HOME/utils/utils.json 里配置的 Skill 仓库作为根，从仓库根递归扫描。').volatile(),
+        .description('把配置的 Skill 仓库的 Skills 目录作为根递归扫描。').volatile(),
     followSymlinks: z.boolean().default(SKILL_DISCOVERY_DEFAULTS.followSymlinks)
         .description('跟随符号链接目录（带环路保护）。').volatile(),
     extraRoots: z.array(z.string().min(1)).default([...SKILL_DISCOVERY_DEFAULTS.extraRoots])

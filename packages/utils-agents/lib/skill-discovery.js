@@ -3,9 +3,12 @@
  * skill folders.
  *
  * The provider adds nested skill bundles (depth >= `minDepth`) to the skill
- * catalog, leaving depth-1 discovery to the built-in filesystem provider. It
- * used to be the separate `@xi4z/dsh-utils-main` component; the bundle now
- * mounts it as part of `@xi4z/dsh-utils-utils-agents`.
+ * catalog, leaving depth-1 discovery to the built-in filesystem provider. A
+ * configured Skill repository contributes its `<checkout>/Skills` directory
+ * as a root (depth 0 there), and discovery defaults may come from the
+ * checkout's own `utils.config`. It used to be the separate
+ * `@xi4z/dsh-utils-main` component; the bundle now mounts it as part of
+ * `@xi4z/dsh-utils-utils-agents`.
  *
  * @module @xi4z/dsh-utils-utils-agents/skill-discovery
  */
@@ -13,6 +16,7 @@ import { watch } from 'node:fs';
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { repoSkillsDir } from './repo-config.js';
 import { readUtilsConfig } from './utils-config.js';
 /** Provider name reported in the skill catalog. */
 export const PROVIDER_NAME = 'utils-agents';
@@ -84,6 +88,7 @@ class RecursiveSkillProvider {
     ctx;
     control;
     config;
+    localOptions;
     options;
     watchers = new Map();
     pendingInvalidation;
@@ -97,7 +102,8 @@ class RecursiveSkillProvider {
         this.ctx = ctx;
         this.control = control;
         this.config = config;
-        this.options = normalizeConfigOr(ctx, config);
+        this.localOptions = normalizeConfigOr(ctx, config);
+        this.options = this.localOptions;
         control.signal.addEventListener('abort', () => {
             void this.dispose();
         }, { once: true });
@@ -144,8 +150,9 @@ class RecursiveSkillProvider {
             this.ctx.logger.warn(`utils-agents skills: ignoring invalid settings: ${errorMessage(error)}`);
             return;
         }
-        if (sameOptions(next, this.options))
+        if (sameOptions(next, this.localOptions))
             return;
+        this.localOptions = next;
         this.options = next;
         if (this.pendingInvalidation !== undefined) {
             clearTimeout(this.pendingInvalidation);
@@ -153,6 +160,29 @@ class RecursiveSkillProvider {
         }
         this.closeWatchers();
         this.control.invalidate();
+    }
+    /**
+     * Layer the repository-carried discovery defaults under the local row
+     * settings. Local values that differ from their shipped default win; the
+     * rest are filled from `<checkout>/utils.config`.
+     */
+    async refreshOptions() {
+        if (this.disposed)
+            return;
+        let repoDefaults;
+        try {
+            repoDefaults = (await readUtilsConfig()).repoDiscovery;
+        }
+        catch {
+            // A missing or unreadable local document keeps the current options.
+            return;
+        }
+        const next = mergeDiscoveryOptions(this.localOptions, repoDefaults);
+        if (sameOptions(next, this.options))
+            return;
+        if (this.options.watch && !next.watch)
+            this.closeWatchers();
+        this.options = next;
     }
     /**
      * Load one nested skill body from its candidate.
@@ -189,6 +219,7 @@ class RecursiveSkillProvider {
      * @returns de-duplicated roots in precedence order.
      */
     async roots(cwd) {
+        await this.refreshOptions();
         const roots = [];
         const startDepth = this.options.minDepth;
         if (this.options.includeProjectRoots && typeof cwd === 'string' && cwd.length > 0) {
@@ -204,11 +235,12 @@ class RecursiveSkillProvider {
             roots.push({ path: join(agentHome('DSH_AGENTS_HOME', '.agents'), 'skills'), source: 'user-agents', rank: RANKS['user-agents'], startDepth });
         }
         if (this.options.includeSkillRepositories) {
-            // A configured Skill repository owns its whole tree: the walk starts at the
-            // checkout root (depth 0) instead of the usual minDepth, so a SKILL.md at
-            // the repository root and every nested bundle are discovered.
+            // Shared skills live under `<checkout>/Skills`; the walk starts there at
+            // depth 0 so a SKILL.md directly inside the directory and every nested
+            // bundle are discovered, while the rest of the checkout (including
+            // `.dsh/preset`) never enters the global catalog.
             for (const repository of await configuredSkillRepositories()) {
-                roots.push({ path: repository.targetDir, source: 'custom', rank: RANKS['skill-repo'], startDepth: 0 });
+                roots.push({ path: repoSkillsDir(repository.targetDir), source: 'custom', rank: RANKS['skill-repo'], startDepth: 0 });
             }
         }
         return dedupeRoots(roots);
@@ -896,6 +928,46 @@ function unwrap(value) {
         return value.get();
     }
     return value;
+}
+/**
+ * Layer repository-carried discovery defaults under the local row settings.
+ *
+ * A local value that differs from the shipped default is an explicit operator
+ * choice and wins; a value still at its default is treated as unset so the
+ * repository can supply it. List fields use the same rule (an empty local list
+ * means unset).
+ * @param local - settings normalized from the plugin row.
+ * @param repo - discovery defaults from `<checkout>/utils.config`.
+ * @returns the effective options.
+ */
+function mergeDiscoveryOptions(local, repo) {
+    if (repo === undefined)
+        return local;
+    const defaults = SKILL_DISCOVERY_DEFAULTS;
+    const minDepth = local.minDepth !== defaults.minDepth ? local.minDepth : (repo.minDepth ?? local.minDepth);
+    return {
+        minDepth,
+        maxDepth: Math.max(local.maxDepth !== defaults.maxDepth ? local.maxDepth : (repo.maxDepth ?? local.maxDepth), minDepth),
+        watch: local.watch !== defaults.watch ? local.watch : (repo.watch ?? local.watch),
+        debounceMs: local.debounceMs !== defaults.debounceMs ? local.debounceMs : (repo.debounceMs ?? local.debounceMs),
+        pollIntervalMs: local.pollIntervalMs !== defaults.pollIntervalMs ? local.pollIntervalMs : (repo.pollIntervalMs ?? local.pollIntervalMs),
+        includeProjectRoots: local.includeProjectRoots !== defaults.includeProjectRoots
+            ? local.includeProjectRoots
+            : (repo.includeProjectRoots ?? local.includeProjectRoots),
+        includeUserRoots: local.includeUserRoots !== defaults.includeUserRoots
+            ? local.includeUserRoots
+            : (repo.includeUserRoots ?? local.includeUserRoots),
+        includeSkillRepositories: local.includeSkillRepositories !== defaults.includeSkillRepositories
+            ? local.includeSkillRepositories
+            : (repo.includeSkillRepositories ?? local.includeSkillRepositories),
+        followSymlinks: local.followSymlinks !== defaults.followSymlinks
+            ? local.followSymlinks
+            : (repo.followSymlinks ?? local.followSymlinks),
+        extraRoots: local.extraRoots.length > 0 ? local.extraRoots : [...(repo.extraRoots ?? local.extraRoots)],
+        ignoreDirs: sameList(local.ignoreDirs, defaults.ignoreDirs)
+            ? [...(repo.ignoreDirs ?? local.ignoreDirs)]
+            : local.ignoreDirs,
+    };
 }
 /** Whether two normalized option sets describe the same behavior. */
 function sameOptions(a, b) {

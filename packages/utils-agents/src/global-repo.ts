@@ -3,8 +3,8 @@
  *
  * The repository configured here is the tracked skills checkout: the panel
  * clones or fast-forwards it with an optional Deploy Key, the shared preset
- * scanner reads ".dsh/preset" from that checkout, and Skill discovery scans it
- * recursively from its own root. When the shared repository has no key path
+ * scanner reads ".dsh/preset" from that checkout, and Skill discovery scans
+ * "<checkout>/Skills". When the shared repository has no key path
  * and no key of its own, the panel-wide Deploy Key from git.js is used, so a
  * private skills checkout pulls without extra setup.
  *
@@ -54,11 +54,12 @@ import {
   writeUtilsConfig,
   type SkillRepositoryConfig,
 } from './utils-config.js'
+import { clearRepoConfigCache, repoSkillsDir } from './repo-config.js'
 
 /** Legacy deploy-key file name; never returned to the browser. */
 const KEY_FILE_NAME = 'dsh-utils-ui.deploy-key'
 
-/** Depth used when counting skills in a shared checkout. */
+/** Depth used when counting skills under `<checkout>/Skills`. */
 const SKILL_SCAN_DEPTH = 8
 
 /**
@@ -170,9 +171,9 @@ export async function saveSharedRepoConfig(ctx: Context, options: Options, body:
     recurseSubmodules,
     lastSync: current.lastSync,
   }
-  const { config } = await readUtilsConfig()
-  config.skillRepositories = [saved, ...config.skillRepositories.slice(1)]
-  await writeUtilsConfig(config)
+  const { local } = await readUtilsConfig()
+  local.skillRepositories = [saved, ...local.skillRepositories.slice(1)]
+  await writeUtilsConfig(local)
   return sharedRepoView(ctx, options)
 }
 
@@ -214,15 +215,24 @@ export async function pullSharedRepo(ctx: Context, options: Options): Promise<Sh
   const latest = await readUtilsConfig()
   const latestList = latest.config.skillRepositories
   const base = latestList[0] ?? current
-  const same = base.repoUrl === current.repoUrl && base.branch === current.branch && base.targetDir === current.targetDir
-  if (!same) {
+  if (!sameRepository(base, current)) {
     ctx.logger.warn('utils-agents: shared repository settings changed during the pull; lastSync was not recorded')
     return { state: base, target: synced.target, key: await sharedKeyStatus(base) }
   }
+  // Persist into the local layer only: repository-provided defaults must keep
+  // filling the fields the local document still leaves unset.
+  const localList = [...latest.local.skillRepositories]
+  const index = localList.findIndex((repository) => sameRepository(repository, current))
+  if (index >= 0) localList[index] = { ...localList[index], lastSync }
+  else localList.unshift({ ...current, lastSync })
+  await writeUtilsConfig({ ...latest.local, skillRepositories: localList })
   const next: SharedRepoState = { ...base, lastSync }
-  const repositories = latestList.length > 0 ? [next, ...latestList.slice(1)] : [next]
-  await writeUtilsConfig({ ...latest.config, skillRepositories: repositories })
   return { state: next, target: synced.target, key: await sharedKeyStatus(next) }
+}
+
+/** Whether two repository configurations name the same checkout. */
+function sameRepository(left: SharedRepoState, right: SharedRepoState): boolean {
+  return left.repoUrl === right.repoUrl && left.branch === right.branch && left.targetDir === right.targetDir
 }
 
 /**
@@ -235,7 +245,7 @@ export async function pullSharedRepo(ctx: Context, options: Options): Promise<Sh
  */
 export async function updateSkillRepositories(ctx: Context): Promise<SkillRepositoryUpdate[]> {
   const snapshot = await readUtilsConfig()
-  const { skillRepositories } = snapshot.config
+  const skillRepositories = [...snapshot.config.skillRepositories]
   if (skillRepositories.length === 0) return []
   const results: SkillRepositoryUpdate[] = []
   let dirty = false
@@ -289,17 +299,15 @@ export async function updateSkillRepositories(ctx: Context): Promise<SkillReposi
   if (dirty) {
     try {
       // The loop may have run for minutes: re-read and merge each lastSync into
-      // the current document by repository identity instead of writing the
-      // stale snapshot captured before the first git call.
+      // the local layer by repository identity instead of writing the stale
+      // snapshot captured before the first git call. Repository-provided
+      // entries stay out of the local document until the operator saves them.
       const latest = await readUtilsConfig()
-      const merged = latest.config.skillRepositories.map((repository) => {
-        const synced = skillRepositories.find((candidate) =>
-          candidate.repoUrl === repository.repoUrl
-          && candidate.branch === repository.branch
-          && candidate.targetDir === repository.targetDir)
+      const merged = latest.local.skillRepositories.map((repository) => {
+        const synced = skillRepositories.find((candidate) => sameRepository(candidate, repository))
         return synced?.lastSync === undefined ? repository : { ...repository, lastSync: synced.lastSync }
       })
-      await writeUtilsConfig({ ...latest.config, skillRepositories: merged })
+      await writeUtilsConfig({ ...latest.local, skillRepositories: merged })
     } catch (error) {
       ctx.logger.debug('utils-agents: cannot persist skill repository state: ' + errorMessage(error))
     }
@@ -382,6 +390,8 @@ async function syncRepository(ctx: Context, state: SharedRepoState, options: Syn
     message += refreshed.message
   }
 
+  // A pull may have rewritten utils.config; do not serve the previous parse.
+  clearRepoConfigCache(target)
   return { target: await targetStatus(ctx, state), message, changed, skipped: false, ok }
 }
 
@@ -430,10 +440,10 @@ async function targetStatus(ctx: Context, state: SharedRepoState): Promise<Share
   }
 }
 
-/** Count enabled SKILL.md files inside the shared checkout. */
+/** Count enabled SKILL.md files under the shared `<checkout>/Skills` root. */
 async function countSkills(ctx: Context, root: string): Promise<number> {
   let count = 0
-  await walkFiles(root, SKILL_SCAN_DEPTH, new Set(IGNORED_DIRS), (path) => {
+  await walkFiles(repoSkillsDir(root), SKILL_SCAN_DEPTH, new Set(IGNORED_DIRS), (path) => {
     if (path.endsWith('/SKILL.md') || path.endsWith('\\SKILL.md')) count += 1
   }, ctx)
   return count

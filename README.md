@@ -143,7 +143,7 @@ node -p "require('/root/.dsh/profiles/web/node_modules/@xi4z/dsh-utils-remote/pa
     └── json-canvas/SKILL.md       ← 本组件
 ```
 
-扫描根按优先级：项目最近的 `.git` 下的 `.dsh/skills`、`.agents/skills`；`extraRoots`；`$DSH_HOME/skills`；`$DSH_AGENTS_HOME/skills`（两个 home 默认是 `~/.dsh` 与 `~/.agents`）；最后是 `$DSH_HOME/utils/utils.json` 里配置的 Skill 仓库（从仓库根开始，见下）。同名技能以 rank 小者为准，扁平技能优先（嵌套候选 rank 低一档）。
+扫描根按优先级：项目最近的 `.git` 下的 `.dsh/skills`、`.agents/skills`；`extraRoots`；`$DSH_HOME/skills`；`$DSH_AGENTS_HOME/skills`（两个 home 默认是 `~/.dsh` 与 `~/.agents`）；最后是 `$DSH_HOME/utils/utils.json` 里配置的 Skill 仓库的 `Skills` 目录（见下）。同名技能以 rank 小者为准，扁平技能优先（嵌套候选 rank 低一档）。
 
 | 字段 | 默认 | 含义 |
 |---|---|---|
@@ -154,14 +154,14 @@ node -p "require('/root/.dsh/profiles/web/node_modules/@xi4z/dsh-utils-remote/pa
 | `pollIntervalMs` | `2000` | 不支持递归监听时的轮询间隔 |
 | `includeProjectRoots` | `true` | 扫项目级技能根 |
 | `includeUserRoots` | `true` | 扫用户级技能根 |
-| `includeSkillRepositories` | `true` | 把 `utils.json` 配置的 Skill 仓库作为扫描根 |
+| `includeSkillRepositories` | `true` | 把配置的 Skill 仓库的 `Skills` 目录作为扫描根 |
 | `followSymlinks` | `false` | 跟随符号链接目录（带环路保护） |
 | `extraRoots` | `[]` | 追加技能根，绝对路径 |
 | `ignoreDirs` | `[".system",".dsh","node_modules",".git"]` | 永不进入的目录名；`.dsh` 始终排除 |
 
 识别的 frontmatter 字段：`name`、`description`，可选 `whenToUse`、`disable-model-invocation`、`user-invocable`。非法文件记 warning，跳过。
 
-#### 配置的 Skill 仓库：从仓库根递归 + 定时更新
+#### 配置的 Skill 仓库：扫描 `Skills/` + 仓库内 `utils.config` + 定时更新
 
 `$DSH_HOME/utils/utils.json` 是 utils 的配置文件；面板「共享技能仓库」保存的就是这一份（首次读取时若文件不存在，会自动从旧的 `$DSH_HOME/storages/dsh-utils-ui.json` 迁移，旧文件保留不删；迁移不到仓库、或旧文件本身就是空配置 `{}` 时，会写入默认配置并继续使用，见下面的「默认配置」）：
 
@@ -185,7 +185,21 @@ node -p "require('/root/.dsh/profiles/web/node_modules/@xi4z/dsh-utils-remote/pa
 ```
 
 - **默认配置**：文件不存在又迁移不到仓库、或旧文件本身是空配置（`{}`、`{"version":1}`，没有任何仓库和设置）时，第一次读取会把它写成默认配置——`skillRepositories` 为**空列表**（发布物里不带任何仓库地址，仓库由使用者自己配置），`autoUpdate`/`autoSyncPresets` 为 `true`、`updateIntervalMinutes` 为 `60`。**升级前配置为空的老 profile 因此会直接变成默认配置**；已经写了任何配置（仓库或 `autoUpdate` 等设置）的文件读取时原样保留，坏掉的 JSON 只按默认值读取、不覆盖，方便手工修复。想保持空仓库列表，写一条显式设置即可（例如 `"autoUpdate": false`）。
-- 每个 `targetDir` 都是一个发现根：从**仓库根**（depth 0）开始递归，仓库根自己的 `SKILL.md` 和任意深度的技能包都会进目录，不受 `minDepth` 限制；`maxDepth` 仍然生效，`ignoreDirs` 照旧跳过。**`.dsh` 目录始终跳过**（不受 `ignoreDirs` 配置影响）：`.dsh/preset/<id>/skills` 是预设专属技能，由该预设自己的 `skill-filesystem` 挂载，不会进入全局技能目录。
+- 每个 `targetDir` 的发现范围是 **`<targetDir>/Skills`**：从该目录（depth 0）开始递归，`Skills/SKILL.md` 和任意深度的技能包都会进目录，不受 `minDepth` 限制；`maxDepth` 仍然生效，`ignoreDirs` 照旧跳过。仓库根下 `Skills/` 以外的 `SKILL.md`（包括仓库根自己的）不再进入全局技能目录——升级时把共用技能目录移进仓库根的 `Skills/` 即可。**`.dsh` 目录始终跳过**（不受 `ignoreDirs` 配置影响）：`.dsh/preset/<id>/skills` 是预设专属技能，由该预设自己的 `skill-filesystem` 挂载，不会进入全局技能目录。
+- **仓库内 `utils.config`（可选）**：检出根目录可以放一份 `utils.config`，用 JSON 携带更通用的配置。顶层字段与 `$DSH_HOME/utils/utils.json` 同构（`skillRepositories` / `autoUpdate` / `autoSyncPresets` / `updateIntervalMinutes`），另可加 `skillDiscovery` 段（也接受写在顶层）放发现默认值：`minDepth`、`maxDepth`、`watch`、`debounceMs`、`pollIntervalMs`、`includeProjectRoots`、`includeUserRoots`、`includeSkillRepositories`、`followSymlinks`、`extraRoots`、`ignoreDirs`。`extraRoots` 和 `skillRepositories[].targetDir` 的相对路径按**仓库根**解析；本机 `utils.json` / 插件设置里**非默认值优先**，仍为默认值的字段由仓库补位（例如本机 `autoUpdate` 还是默认 `true` 时，仓库可以设成 `false`）。文件损坏只记 warning（updater 的日志里可见），不影响发现或拉取。
+
+```json
+{
+  "version": 1,
+  "autoUpdate": true,
+  "updateIntervalMinutes": 60,
+  "skillDiscovery": {
+    "extraRoots": ["Extras"],
+    "ignoreDirs": [".system", "node_modules"]
+  }
+}
+```
+
 - 配置仓库的 rank 是 90，优先于项目级/用户级技能根；同一文件同时通过软链接（如 `~/.dsh/skills -> <checkout>`）被两个根看到时，按真实路径去重，只保留 rank 更小的那份。
 - 定时更新：激活 5 分钟后第一次，之后每隔 `updateIntervalMinutes`（默认 60，可设 5–1440）执行 clone 或 `fetch` + `merge --ff-only`，再 `submodule sync --recursive` + `submodule update --init --recursive`；**上游新增的子模块在同一轮 `--init`**，批量命令后仍未初始化的会按路径逐个再 `update --init --recursive` 一次（配了 Deploy Key 时这次重试把 HTTPS 子模块地址重写成 SSH）；只有提交或子模块真的变了才刷新技能目录。
 - 预设同步：**仓库是唯一事实来源**。`autoSyncPresets`（默认 `true`）为真时，每次定时更新后对**列表里每个仓库**执行：
@@ -358,7 +372,7 @@ DSH 的预设除了目录版，还可能来自 Cordis 声明（随包内置的 `
 | `updateRegistry` | `https://registry.npmjs.org` | 查询发布版本用的 registry，可换镜像 |
 | `updateAutoInstall` | `true` | 查到新版本就后台执行 `pnpm add` 自动安装（重启后生效） |
 
-技能发现字段见上面的表；`disabledSkills` 见「模型可见性」。宿主半侧在 `packages/utils-agents/src/`（`index.ts` 路由、`presets.ts` 预设/技能/文件、`git.ts` 预设仓库同步、`global-repo.ts` 共享仓库与定时刷新、`utils-config.ts` 配置读写、`skill-repo-updater.ts` 定时器、`skill-discovery.ts` 递归发现、`update.ts` 发布版本检查），浏览器半侧在 `@xi4z/dsh-utils-ui` 的 `client.js`。停用 `utils-agents` 行后路由消失，侧边栏面板显示 404 提示。
+技能发现字段见上面的表；`disabledSkills` 见「模型可见性」。宿主半侧在 `packages/utils-agents/src/`（`index.ts` 路由、`presets.ts` 预设/技能/文件、`git.ts` 预设仓库同步、`global-repo.ts` 共享仓库与定时刷新、`utils-config.ts` 配置读写、`repo-config.ts` 仓库内 `utils.config`、`skill-repo-updater.ts` 定时器、`skill-discovery.ts` 递归发现、`update.ts` 发布版本检查），浏览器半侧在 `@xi4z/dsh-utils-ui` 的 `client.js`。停用 `utils-agents` 行后路由消失，侧边栏面板显示 404 提示。
 
 ## 组件二：无人值守审批门控
 

@@ -3,14 +3,19 @@
  *
  * The document is the one place the bundle keeps operator-editable settings:
  *
- * - `skillRepositories`: the Skill checkouts that are scanned from their own
- *   repository root and refreshed on a timer;
+ * - `skillRepositories`: the Skill checkouts whose `Skills` directory is
+ *   scanned and that are refreshed on a timer;
  * - `autoUpdate` / `updateIntervalMinutes`: whether (and how often) the timer
  *   pulls those checkouts together with their submodules;
  * - `autoSyncPresets`: whether each refresh mirrors the presets a checkout
  *   carries under `.dsh/preset` into the local preset home. The repository is
  *   the only source of truth: a preset it no longer carries is removed locally
  *   as well, and `builtinPresets` are always exempt.
+ *
+ * A configured checkout may also carry `utils.config` at its root. That JSON
+ * document uses the same top-level shape plus an optional `skillDiscovery`
+ * section; it fills every field the local document still leaves at its shipped
+ * default, while local non-default values always win.
  *
  * The former single-repository state file
  * (`$DSH_HOME/storages/dsh-utils-ui.json`) is migrated on first read and left
@@ -28,6 +33,7 @@
  * @module dsh-utils/utils-agents/utils-config
  */
 import { type Options, type SyncRecord } from './util.js';
+import { type RepoDiscoveryDefaults } from './repo-config.js';
 /** Version of the on-disk document. */
 export declare const UTILS_CONFIG_VERSION = 1;
 /** Minutes between two automatic Skill repository refreshes. */
@@ -62,9 +68,16 @@ export interface UtilsConfig {
     autoSyncPresets: boolean;
     updateIntervalMinutes: number;
 }
-/** One read result: the normalized document plus whether the file existed. */
+/** One read result: the effective document plus the local layer it came from. */
 export interface UtilsConfigSnapshot {
+    /** Effective configuration: local values with repository defaults filled in. */
     readonly config: UtilsConfig;
+    /** The local `$DSH_HOME/utils/utils.json` layer, before repository defaults. */
+    readonly local: UtilsConfig;
+    /** Discovery defaults carried by a configured checkout's `utils.config`. */
+    readonly repoDiscovery?: RepoDiscoveryDefaults;
+    /** Diagnostics for unreadable repository configuration files. */
+    readonly repoErrors: readonly string[];
     readonly existed: boolean;
     readonly path: string;
 }
@@ -93,13 +106,19 @@ export declare function defaultUtilsConfig(): UtilsConfig;
 /**
  * Read the consolidated configuration.
  *
+ * The local `$DSH_HOME/utils/utils.json` document is the operator layer; an
+ * optional `<checkout>/utils.config` carried by a configured Skill repository
+ * fills every field the local document still leaves at its shipped default.
+ * Local non-default values always win, so a machine-specific edit is never
+ * overwritten by a pull.
+ *
  * A missing file is migrated from the legacy state document when that document
  * carries a repository, and otherwise becomes the shipped default
  * configuration; an empty document is converted to the default and written
  * back, so an upgraded profile ends up with the same document a fresh install
  * gets. A malformed document yields the defaults without destroying the file,
  * so a hand edit can be repaired.
- * @returns the normalized document, whether it existed, and its path.
+ * @returns the effective document, the local layer, and its path.
  */
 export declare function readUtilsConfig(): Promise<UtilsConfigSnapshot>;
 /** Replace the document atomically with mode 0600. */

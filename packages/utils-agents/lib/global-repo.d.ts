@@ -3,8 +3,8 @@
  *
  * The repository configured here is the tracked skills checkout: the panel
  * clones or fast-forwards it with an optional Deploy Key, the shared preset
- * scanner reads ".dsh/preset" from that checkout, and Skill discovery scans it
- * recursively from its own root. When the shared repository has no key path
+ * scanner reads ".dsh/preset" from that checkout, and Skill discovery scans
+ * "<checkout>/Skills". When the shared repository has no key path
  * and no key of its own, the panel-wide Deploy Key from git.js is used, so a
  * private skills checkout pulls without extra setup.
  *

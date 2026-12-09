@@ -3,8 +3,8 @@
  *
  * The repository configured here is the tracked skills checkout: the panel
  * clones or fast-forwards it with an optional Deploy Key, the shared preset
- * scanner reads ".dsh/preset" from that checkout, and Skill discovery scans it
- * recursively from its own root. When the shared repository has no key path
+ * scanner reads ".dsh/preset" from that checkout, and Skill discovery scans
+ * "<checkout>/Skills". When the shared repository has no key path
  * and no key of its own, the panel-wide Deploy Key from git.js is used, so a
  * private skills checkout pulls without extra setup.
  *
@@ -26,9 +26,10 @@ import { dirname, isAbsolute, join, parse, resolve } from 'node:path';
 import { canonicalRepoUrl, cloneUrlFor, globalKeyPath, refreshSubmodules, runGit, validateBranch, validateRepoUrl, } from './git.js';
 import { IGNORED_DIRS, AgentsError, directoryOf, dshHome, errorMessage, exists, expandAbsolute, isInside, walkFiles, } from './util.js';
 import { defaultSkillRepository, readUtilsConfig, writeUtilsConfig, } from './utils-config.js';
+import { clearRepoConfigCache, repoSkillsDir } from './repo-config.js';
 /** Legacy deploy-key file name; never returned to the browser. */
 const KEY_FILE_NAME = 'dsh-utils-ui.deploy-key';
-/** Depth used when counting skills in a shared checkout. */
+/** Depth used when counting skills under `<checkout>/Skills`. */
 const SKILL_SCAN_DEPTH = 8;
 /**
  * Reject checkout roots that would write into (or recursively scan) a system
@@ -99,9 +100,9 @@ export async function saveSharedRepoConfig(ctx, options, body) {
         recurseSubmodules,
         lastSync: current.lastSync,
     };
-    const { config } = await readUtilsConfig();
-    config.skillRepositories = [saved, ...config.skillRepositories.slice(1)];
-    await writeUtilsConfig(config);
+    const { local } = await readUtilsConfig();
+    local.skillRepositories = [saved, ...local.skillRepositories.slice(1)];
+    await writeUtilsConfig(local);
     return sharedRepoView(ctx, options);
 }
 /** Store a pasted Deploy Key; an empty string clears it. */
@@ -143,15 +144,25 @@ export async function pullSharedRepo(ctx, options) {
     const latest = await readUtilsConfig();
     const latestList = latest.config.skillRepositories;
     const base = latestList[0] ?? current;
-    const same = base.repoUrl === current.repoUrl && base.branch === current.branch && base.targetDir === current.targetDir;
-    if (!same) {
+    if (!sameRepository(base, current)) {
         ctx.logger.warn('utils-agents: shared repository settings changed during the pull; lastSync was not recorded');
         return { state: base, target: synced.target, key: await sharedKeyStatus(base) };
     }
+    // Persist into the local layer only: repository-provided defaults must keep
+    // filling the fields the local document still leaves unset.
+    const localList = [...latest.local.skillRepositories];
+    const index = localList.findIndex((repository) => sameRepository(repository, current));
+    if (index >= 0)
+        localList[index] = { ...localList[index], lastSync };
+    else
+        localList.unshift({ ...current, lastSync });
+    await writeUtilsConfig({ ...latest.local, skillRepositories: localList });
     const next = { ...base, lastSync };
-    const repositories = latestList.length > 0 ? [next, ...latestList.slice(1)] : [next];
-    await writeUtilsConfig({ ...latest.config, skillRepositories: repositories });
     return { state: next, target: synced.target, key: await sharedKeyStatus(next) };
+}
+/** Whether two repository configurations name the same checkout. */
+function sameRepository(left, right) {
+    return left.repoUrl === right.repoUrl && left.branch === right.branch && left.targetDir === right.targetDir;
 }
 /**
  * Refresh every configured Skill repository and its submodules.
@@ -163,7 +174,7 @@ export async function pullSharedRepo(ctx, options) {
  */
 export async function updateSkillRepositories(ctx) {
     const snapshot = await readUtilsConfig();
-    const { skillRepositories } = snapshot.config;
+    const skillRepositories = [...snapshot.config.skillRepositories];
     if (skillRepositories.length === 0)
         return [];
     const results = [];
@@ -219,16 +230,15 @@ export async function updateSkillRepositories(ctx) {
     if (dirty) {
         try {
             // The loop may have run for minutes: re-read and merge each lastSync into
-            // the current document by repository identity instead of writing the
-            // stale snapshot captured before the first git call.
+            // the local layer by repository identity instead of writing the stale
+            // snapshot captured before the first git call. Repository-provided
+            // entries stay out of the local document until the operator saves them.
             const latest = await readUtilsConfig();
-            const merged = latest.config.skillRepositories.map((repository) => {
-                const synced = skillRepositories.find((candidate) => candidate.repoUrl === repository.repoUrl
-                    && candidate.branch === repository.branch
-                    && candidate.targetDir === repository.targetDir);
+            const merged = latest.local.skillRepositories.map((repository) => {
+                const synced = skillRepositories.find((candidate) => sameRepository(candidate, repository));
                 return synced?.lastSync === undefined ? repository : { ...repository, lastSync: synced.lastSync };
             });
-            await writeUtilsConfig({ ...latest.config, skillRepositories: merged });
+            await writeUtilsConfig({ ...latest.local, skillRepositories: merged });
         }
         catch (error) {
             ctx.logger.debug('utils-agents: cannot persist skill repository state: ' + errorMessage(error));
@@ -317,6 +327,8 @@ async function syncRepository(ctx, state, options) {
         changed = changed || refreshed.changed;
         message += refreshed.message;
     }
+    // A pull may have rewritten utils.config; do not serve the previous parse.
+    clearRepoConfigCache(target);
     return { target: await targetStatus(ctx, state), message, changed, skipped: false, ok };
 }
 /** The legacy deploy-key path shared with the old global route. */
@@ -366,10 +378,10 @@ async function targetStatus(ctx, state) {
         skills,
     };
 }
-/** Count enabled SKILL.md files inside the shared checkout. */
+/** Count enabled SKILL.md files under the shared `<checkout>/Skills` root. */
 async function countSkills(ctx, root) {
     let count = 0;
-    await walkFiles(root, SKILL_SCAN_DEPTH, new Set(IGNORED_DIRS), (path) => {
+    await walkFiles(repoSkillsDir(root), SKILL_SCAN_DEPTH, new Set(IGNORED_DIRS), (path) => {
         if (path.endsWith('/SKILL.md') || path.endsWith('\\SKILL.md'))
             count += 1;
     }, ctx);

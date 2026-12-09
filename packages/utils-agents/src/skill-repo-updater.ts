@@ -48,6 +48,8 @@ export interface SkillRepositoryUpdaterHooks {
 export function startSkillRepositoryUpdater(ctx: Context, hooks: SkillRepositoryUpdaterHooks): void {
   let disposed = false
   let timer: NodeJS.Timeout | undefined
+  /** Configuration errors already reported, so a long-broken file warns once. */
+  const reportedConfigErrors = new Set<string>()
 
   const schedule = (delayMs: number): void => {
     if (disposed) return
@@ -61,6 +63,12 @@ export function startSkillRepositoryUpdater(ctx: Context, hooks: SkillRepository
     let intervalMinutes = FALLBACK_INTERVAL_MINUTES
     try {
       const snapshot = await readUtilsConfig()
+      for (const error of snapshot.repoErrors) {
+        if (reportedConfigErrors.has(error)) continue
+        reportedConfigErrors.add(error)
+        ctx.logger.warn('utils-agents: ' + error)
+      }
+      if (snapshot.repoErrors.length === 0) reportedConfigErrors.clear()
       intervalMinutes = snapshot.config.updateIntervalMinutes
       if (snapshot.config.autoUpdate) {
         const results = await updateSkillRepositories(ctx)
