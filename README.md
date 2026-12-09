@@ -157,7 +157,7 @@ node -p "require('/root/.dsh/profiles/web/node_modules/@xi4z/dsh-utils-remote/pa
 | `includeSkillRepositories` | `true` | 把 `utils.json` 配置的 Skill 仓库作为扫描根 |
 | `followSymlinks` | `false` | 跟随符号链接目录（带环路保护） |
 | `extraRoots` | `[]` | 追加技能根，绝对路径 |
-| `ignoreDirs` | `[".system","node_modules",".git"]` | 永不进入的目录名 |
+| `ignoreDirs` | `[".system",".dsh","node_modules",".git"]` | 永不进入的目录名；`.dsh` 始终排除 |
 
 识别的 frontmatter 字段：`name`、`description`，可选 `whenToUse`、`disable-model-invocation`、`user-invocable`。非法文件记 warning，跳过。
 
@@ -185,7 +185,7 @@ node -p "require('/root/.dsh/profiles/web/node_modules/@xi4z/dsh-utils-remote/pa
 ```
 
 - **默认配置**：文件不存在又迁移不到仓库、或旧文件本身是空配置（`{}`、`{"version":1}`，没有任何仓库和设置）时，第一次读取会把它写成默认配置——`skillRepositories` 为**空列表**（发布物里不带任何仓库地址，仓库由使用者自己配置），`autoUpdate`/`autoSyncPresets` 为 `true`、`updateIntervalMinutes` 为 `60`。**升级前配置为空的老 profile 因此会直接变成默认配置**；已经写了任何配置（仓库或 `autoUpdate` 等设置）的文件读取时原样保留，坏掉的 JSON 只按默认值读取、不覆盖，方便手工修复。想保持空仓库列表，写一条显式设置即可（例如 `"autoUpdate": false`）。
-- 每个 `targetDir` 都是一个发现根：从**仓库根**（depth 0）开始递归，仓库根自己的 `SKILL.md` 和任意深度的技能包都会进目录，不受 `minDepth` 限制；`maxDepth` 仍然生效，`ignoreDirs` 照旧跳过。
+- 每个 `targetDir` 都是一个发现根：从**仓库根**（depth 0）开始递归，仓库根自己的 `SKILL.md` 和任意深度的技能包都会进目录，不受 `minDepth` 限制；`maxDepth` 仍然生效，`ignoreDirs` 照旧跳过。**`.dsh` 目录始终跳过**（不受 `ignoreDirs` 配置影响）：`.dsh/preset/<id>/skills` 是预设专属技能，由该预设自己的 `skill-filesystem` 挂载，不会进入全局技能目录。
 - 配置仓库的 rank 是 90，优先于项目级/用户级技能根；同一文件同时通过软链接（如 `~/.dsh/skills -> <checkout>`）被两个根看到时，按真实路径去重，只保留 rank 更小的那份。
 - 定时更新：激活 5 分钟后第一次，之后每隔 `updateIntervalMinutes`（默认 60，可设 5–1440）执行 clone 或 `fetch` + `merge --ff-only`，再 `submodule sync --recursive` + `submodule update --init --recursive`；**上游新增的子模块在同一轮 `--init`**，批量命令后仍未初始化的会按路径逐个再 `update --init --recursive` 一次（配了 Deploy Key 时这次重试把 HTTPS 子模块地址重写成 SSH）；只有提交或子模块真的变了才刷新技能目录。
 - 预设同步：**仓库是唯一事实来源**。`autoSyncPresets`（默认 `true`）为真时，每次定时更新后对**列表里每个仓库**执行：

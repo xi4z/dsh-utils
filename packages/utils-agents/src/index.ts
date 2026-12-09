@@ -129,7 +129,7 @@ export const Config = z.object({
   extraRoots: z.array(z.string().min(1)).default([...SKILL_DISCOVERY_DEFAULTS.extraRoots])
     .description('额外的技能根目录。').volatile(),
   ignoreDirs: z.array(z.string().min(1)).default([...SKILL_DISCOVERY_DEFAULTS.ignoreDirs])
-    .description('永不进入的目录名。').volatile(),
+    .description('递归时永不进入的目录名；.dsh 始终排除。').volatile(),
   // -- model-facing skill visibility (merged from @xi4z/dsh-utils-skill-panel) --
   disabledSkills: z.array(z.string()).default([])
     .description('模型技能目录里隐藏的技能名；仍可手动加载。').volatile(),

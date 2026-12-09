@@ -48,6 +48,14 @@ const RANKS = {
 const SKILL_FILE = 'SKILL.md'
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
+/**
+ * Directory names the recursive walk never enters, whatever `ignoreDirs` says.
+ * `.dsh` is a DSH configuration tree, not a skill source: a preset's skills
+ * live under `.dsh/preset/<id>/skills` and belong to that preset's own layer,
+ * so a repository-root scan must not publish them into the global catalog.
+ */
+const ALWAYS_IGNORED_DIRS = new Set(['.dsh'])
+
 export const SKILL_DISCOVERY_DEFAULTS = {
   minDepth: 2,
   maxDepth: 8,
@@ -59,7 +67,7 @@ export const SKILL_DISCOVERY_DEFAULTS = {
   includeSkillRepositories: true,
   followSymlinks: false,
   extraRoots: [] as string[],
-  ignoreDirs: ['.system', 'node_modules', '.git'],
+  ignoreDirs: ['.system', '.dsh', 'node_modules', '.git'],
 }
 
 /** Volatile Config fields arrive as live references; `.get()` snapshots. */
@@ -914,7 +922,7 @@ async function scanRootSignature(root: Root, options: Options, ctx: Context): Pr
  * @returns whether to skip it.
  */
 function isIgnored(dirName: string, options: Options): boolean {
-  return options.ignoreDirs.includes(dirName)
+  return ALWAYS_IGNORED_DIRS.has(dirName) || options.ignoreDirs.includes(dirName)
 }
 
 /**

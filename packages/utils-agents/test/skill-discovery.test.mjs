@@ -224,6 +224,29 @@ test('ignoreDirs are never descended into', async () => {
   assert.deepEqual(candidates.map((candidate) => candidate.name), ['kept'])
 })
 
+test('.dsh is always skipped even when ignoreDirs omits it', async () => {
+  const root = await makeRoot()
+  await writeSkill(root, ['.dsh', 'preset', 'a-ce', 'skills', 'perf-evidence'], skillMd('perf-evidence', 'Preset-only skill.'))
+  await writeSkill(root, ['bundle', 'kept'], skillMd('kept', 'Outside .dsh.'))
+
+  const { provider } = mount(rootConfig(root, { ignoreDirs: [] }))
+  const candidates = await provider.list({})
+
+  assert.deepEqual(candidates.map((candidate) => candidate.name), ['kept'])
+})
+
+test('a configured Skill repository never publishes .dsh/preset skills', async (t) => {
+  const repository = await makeRoot()
+  await writeSkill(repository, ['.dsh', 'preset', 'code', 'skills', 'ponytail'], skillMd('ponytail', 'Preset-only skill.'))
+  await writeSkill(repository, ['root-skill'], skillMd('root-skill', 'Repository root skill.'))
+  await configureSkillRepository(t, repository)
+
+  const { provider } = mount({ includeProjectRoots: false, includeUserRoots: false, watch: false })
+  const candidates = await provider.list({})
+
+  assert.deepEqual(candidates.map((candidate) => candidate.name), ['root-skill'])
+})
+
 test('a candidate carries provider, source, rank, locator, and resource base', async () => {
   const root = await makeRoot()
   const path = await writeSkill(root, ['container', 'skill-a'], skillMd('skill-a', 'Candidate shape.'))
