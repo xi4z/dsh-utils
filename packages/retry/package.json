@@ -1,6 +1,6 @@
 {
   "name": "@xi4z/dsh-utils-retry",
-  "version": "2.0.3",
+  "version": "2.1.0",
   "description": "dsh-utils component: bounded retry of upstream SSE stream failures at the agent request boundary.",
   "license": "MIT",
   "author": "xi4z",

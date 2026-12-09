@@ -1,6 +1,6 @@
 {
   "name": "@xi4z/dsh-utils-approval-policy",
-  "version": "2.0.3",
+  "version": "2.1.0",
   "description": "dsh-utils component: unattended approval gate that bounds approval requests and settles fail-closed.",
   "license": "MIT",
   "author": "xi4z",
