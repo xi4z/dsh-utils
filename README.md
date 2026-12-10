@@ -158,8 +158,33 @@ node -p "require('/root/.dsh/profiles/web/node_modules/@xi4z/dsh-utils-remote/pa
 | `followSymlinks` | `false` | 跟随符号链接目录（带环路保护） |
 | `extraRoots` | `[]` | 追加技能根，绝对路径 |
 | `ignoreDirs` | `[".system",".dsh","node_modules",".git"]` | 永不进入的目录名；`.dsh` 始终排除 |
+| `presetSkillsRecursive` | `true` | 为每个目录预设自动挂载预设作用域的递归发现（见下） |
+| `presetSkillsMaxDepth` | `8` | 预设技能递归的最深层级（以 `<preset>/skills` 为根） |
 
 识别的 frontmatter 字段：`name`、`description`，可选 `whenToUse`、`disable-model-invocation`、`user-invocable`。非法文件记 warning，跳过。
+
+### 预设独占技能的递归发现
+
+预设目录（`$DSH_HOME/.agent-presets/<id>/`）里的技能默认由该预设 composition 里的 `skill-filesystem` 挂载，而它只扫一层（`<preset>/skills/<name>/SKILL.md`）。技能仓库检出到 `<preset>/skills/<targetSubdir>`、或者仓库本身带子模块时，技能至少在第 2 层，模型就加载不到——面板能列出来，目录里却没有。
+
+本组件因此默认给每个由桥注册的目录预设**追加一行只在内存里的** `dsh-utils-preset-skills`（`@xi4z/dsh-utils-utils-agents/preset-skills` 的绝对路径）：
+
+```yaml
+- id: dsh-utils-preset-skills
+  name: file:///…/@xi4z/dsh-utils-utils-agents/lib/preset-skills.js
+  config:
+    roots: ['/…/.agent-presets/<id>/skills']
+    minDepth: 1
+    maxDepth: 8
+    watch: true
+```
+
+因为这一行挂在该预设自己的 composition 里，它注册的 provider 落在该预设的 skill 层，候选只对该预设的 agent 可见，**不进入全局技能目录**；`<preset>/skills` 下的容器目录、`skill-repo/` 检出、子模块里的 `SKILL.md` 都会被递归发现。`minDepth: 1` 让预设即使没有别的 `skill-filesystem` 也能看到自己的一级技能；`.dsh` 永远跳过，`node_modules`/`.git` 等按 `ignoreDirs` 跳过。
+
+- 文件不改：`agent.cordis.yml` 原样保留，导入/导出与外发预设不会带上这行；面板的技能列表本来就递归到 8 层，现在与模型目录一致。
+- 关闭：设置 `presetSkillsRecursive: false`，预设回到内置的一层扫描；`presetSkillsMaxDepth` 控制递归深度（1–16）。
+- 预设自己已经声明了同 id 的行（想做不同的根或深度）时，桥不再追加。
+- 只作用于**目录预设**（`$DSH_HOME/.agent-presets`、`presetDirs` 与同步/导入的共享预设）；profile 里直接声明或 DSH 内置的原生预设没有预设目录，bridge 不会也不能改写它们。
 
 #### 配置的 Skill 仓库：扫描 `Skills/` + 仓库内 `utils.config` + 定时更新
 
@@ -185,7 +210,7 @@ node -p "require('/root/.dsh/profiles/web/node_modules/@xi4z/dsh-utils-remote/pa
 ```
 
 - **默认配置**：文件不存在又迁移不到仓库、或旧文件本身是空配置（`{}`、`{"version":1}`，没有任何仓库和设置）时，第一次读取会把它写成默认配置——`skillRepositories` 为**空列表**（发布物里不带任何仓库地址，仓库由使用者自己配置），`autoUpdate`/`autoSyncPresets` 为 `true`、`updateIntervalMinutes` 为 `60`。**升级前配置为空的老 profile 因此会直接变成默认配置**；已经写了任何配置（仓库或 `autoUpdate` 等设置）的文件读取时原样保留，坏掉的 JSON 只按默认值读取、不覆盖，方便手工修复。想保持空仓库列表，写一条显式设置即可（例如 `"autoUpdate": false`）。
-- 每个 `targetDir` 的发现范围是 **`<targetDir>/Skills`**：从该目录（depth 0）开始递归，`Skills/SKILL.md` 和任意深度的技能包都会进目录，不受 `minDepth` 限制；`maxDepth` 仍然生效，`ignoreDirs` 照旧跳过。仓库根下 `Skills/` 以外的 `SKILL.md`（包括仓库根自己的）不再进入全局技能目录——升级时把共用技能目录移进仓库根的 `Skills/` 即可。**`.dsh` 目录始终跳过**（不受 `ignoreDirs` 配置影响）：`.dsh/preset/<id>/skills` 是预设专属技能，由该预设自己的 `skill-filesystem` 挂载，不会进入全局技能目录。
+- 每个 `targetDir` 的发现范围是 **`<targetDir>/Skills`**：从该目录（depth 0）开始递归，`Skills/SKILL.md` 和任意深度的技能包都会进目录，不受 `minDepth` 限制；`maxDepth` 仍然生效，`ignoreDirs` 照旧跳过。仓库根下 `Skills/` 以外的 `SKILL.md`（包括仓库根自己的）不再进入全局技能目录——升级时把共用技能目录移进仓库根的 `Skills/` 即可。**`.dsh` 目录始终跳过**（不受 `ignoreDirs` 配置影响）：`.dsh/preset/<id>/skills` 是预设专属技能，由该预设自己的 composition 挂载（见「预设独占技能的递归发现」），不会进入全局技能目录。
 - **仓库内 `utils.config`（可选）**：检出根目录可以放一份 `utils.config`，用 JSON 携带更通用的配置。顶层字段与 `$DSH_HOME/utils/utils.json` 同构（`skillRepositories` / `autoUpdate` / `autoSyncPresets` / `updateIntervalMinutes`），另可加 `skillDiscovery` 段（也接受写在顶层）放发现默认值：`minDepth`、`maxDepth`、`watch`、`debounceMs`、`pollIntervalMs`、`includeProjectRoots`、`includeUserRoots`、`includeSkillRepositories`、`followSymlinks`、`extraRoots`、`ignoreDirs`。`extraRoots` 和 `skillRepositories[].targetDir` 的相对路径按**仓库根**解析；本机 `utils.json` / 插件设置里**非默认值优先**，仍为默认值的字段由仓库补位（例如本机 `autoUpdate` 还是默认 `true` 时，仓库可以设成 `false`）。文件损坏只记 warning（updater 的日志里可见），不影响发现或拉取。
 
 ```json
@@ -224,12 +249,12 @@ node -p "require('/root/.dsh/profiles/web/node_modules/@xi4z/dsh-utils-remote/pa
 
 | 视图 | 作用 |
 |---|---|
-| 技能 | 列出 `<preset>/skills/` 下的 `SKILL.md` / `SKILL.md.disabled`，显示名称、描述、路径；开关直接重命名文件；「编辑 SKILL.md」跳到 Markdown 视图 |
+| 技能 | 列出 `<preset>/skills/` 下任意深度的 `SKILL.md` / `SKILL.md.disabled`（含技能仓库与子模块），显示名称、描述、路径；开关直接重命名文件；「编辑 SKILL.md」跳到 Markdown 视图 |
 | Markdown | 列出该预设的 `AGENTS.md`（缺失也列出，保存即创建）以及全部 `.md` / `.md.disabled`；带草稿、还原、重读、`Ctrl/Cmd+S` |
 | 技能仓库 | 仓库地址、分支、`skills/` 下的目标子目录、密钥路径、Deploy Key、递归子模块；保存设置与「同步（拉取）」 |
 | 预设同步 | 配置共享技能仓库（仓库地址、分支、检出目录、Deploy Key）并 clone/快进私有仓库；读取其 `.dsh/preset` 下的共享预设，逐条或全部复制到 `$DSH_HOME/.agent-presets/`；导入非内置原生预设，并发布目录预设到共享仓库、提交推送 |
 
-目录预设注册：宿主启动、首次打开面板或点「刷新」时，把每个含 `agent.cordis.yml` 的目录注册成真正的 agent preset。注册时由插件自己解析这份组合（`js-yaml` + 与宿主 Include 相同的 `!!js` 方言），把插件行直接交给注册表，在 **profile 目录**这一解析基下挂载——预设目录里没有 `node_modules`，所以不能靠 `cordis:include` 让宿主从预设目录解析插件（那样每一行都会 `ERR_MODULE_NOT_FOUND`，面板只会看到 `never started`）。注册成功后 DSH 的预设选择器就能选到它；加载失败会在面板列出 `broken` 诊断。新增目录不必重启，面板「刷新」即补注册；组合内容或 `preset.yml` 变化会在下一次「刷新」时注销旧定义并重新注册（解析失败则保留正在运行的旧定义并在面板报错，删掉组合文件会注销该预设）。
+目录预设注册：宿主启动、首次打开面板或点「刷新」时，把每个含 `agent.cordis.yml` 的目录注册成真正的 agent preset。注册时由插件自己解析这份组合（`js-yaml` + 与宿主 Include 相同的 `!!js` 方言），把插件行直接交给注册表，在 **profile 目录**这一解析基下挂载——预设目录里没有 `node_modules`，所以不能靠 `cordis:include` 让宿主从预设目录解析插件（那样每一行都会 `ERR_MODULE_NOT_FOUND`，面板只会看到 `never started`）。注册成功后 DSH 的预设选择器就能选到它；加载失败会在面板列出 `broken` 诊断。新增目录不必重启，面板「刷新」即补注册；组合内容或 `preset.yml` 变化会在下一次「刷新」时注销旧定义并重新注册（解析失败则保留正在运行的旧定义并在面板报错，删掉组合文件会注销该预设）。注册时会按 `presetSkillsRecursive`（默认开）在内存里追加预设作用域的递归发现行，见上文「预设独占技能的递归发现」；`agent.cordis.yml` 本身不被改写。
 
 预设来自 `$DSH_HOME/.agent-presets/<id>/`、`$DSH_AGENTS_HOME/.agent-presets/<id>/` 与 `presetDirs`，顶部显示 `preset.yml` 的 name/description。「全局 / 项目」视图列出 `$DSH_HOME/AGENTS.md`、`$DSH_AGENTS_HOME/AGENTS.md`，以及项目根到当前目录的 `AGENTS.md` / `CLAUDE.md`（含 `.local` 变体）链；`scanNestedAgents` 再向下递归。全局/项目 AGENTS.md 由 `dsh-agent-instructions` 读取。
 

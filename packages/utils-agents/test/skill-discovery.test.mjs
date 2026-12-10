@@ -3,7 +3,7 @@ import { after, test } from 'node:test'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
-import { applySkillDiscovery } from '../lib/skill-discovery.js'
+import { applyPresetSkillDiscovery, applySkillDiscovery } from '../lib/skill-discovery.js'
 
 // Keep the tests off the real profile: the provider reads configured Skill
 // repositories from $DSH_HOME/utils/utils.json.
@@ -517,3 +517,107 @@ test('dispose stops the registration and is idempotent', async () => {
   await provider.dispose()
 })
 
+
+// ------------------------------------------------- preset-scoped discovery --
+
+/** Mount the preset-scoped provider and return it plus the fake effects. */
+function mountPreset(config) {
+  const ctx = fakeCtx()
+  applyPresetSkillDiscovery(ctx, config)
+  assert.equal(ctx.registrations.length, 1, 'apply registers exactly one provider')
+  const controller = new AbortController()
+  const invalidations = []
+  const provider = ctx.registrations[0]({ signal: controller.signal, invalidate: () => { invalidations.push(1) } })
+  return { ctx, controller, provider, invalidations }
+}
+
+test('applyPresetSkillDiscovery registers a preset-scoped provider and its own watcher label', () => {
+  const ctx = fakeCtx()
+  applyPresetSkillDiscovery(ctx, { roots: [] })
+  assert.equal(ctx.registrations.length, 1)
+  assert.deepEqual(ctx.listeners.map((entry) => entry.event), ['settings/document-updated'])
+  assert.equal(ctx.effects.length, 1)
+  assert.equal(ctx.effects[0].label, 'utils-preset-skills: watcher')
+  const provider = ctx.registrations[0]({ signal: new AbortController().signal, invalidate: () => {} })
+  assert.equal(provider.name, 'utils-preset-skills')
+})
+
+test('preset mount scans its roots from depth 1, so a repo checkout and its submodules load', async () => {
+  const skills = await makeRoot()
+  await writeSkill(skills, ['flat'], skillMd('flat-skill', 'Mounted like the built-in provider.'))
+  await writeSkill(skills, ['skills-repo', 'repo-skill'], skillMd('repo-skill', 'Cloned repository skill.'))
+  await writeSkill(skills, ['skills-repo', 'submodule', 'nested'], skillMd('submodule-skill', 'Inside a submodule.'))
+  await writeSkill(skills, ['.dsh', 'preset', 'hidden'], skillMd('hidden-skill', 'Never scanned.'))
+
+  const { provider } = mountPreset({ roots: [skills], watch: false })
+  const candidates = await provider.list({})
+
+  assert.deepEqual(
+    candidates.map((candidate) => candidate.name).sort(),
+    ['flat-skill', 'repo-skill', 'submodule-skill'],
+  )
+  assert.equal(candidates.every((candidate) => candidate.source === 'custom'), true)
+})
+
+test('preset mount ignores ignored directory names and honours maxDepth', async () => {
+  const skills = await makeRoot()
+  await writeSkill(skills, ['node_modules', 'vendored'], skillMd('vendored', 'Never scanned.'))
+  await writeSkill(skills, ['git-dir', '.git', 'internal'], skillMd('git-internal', 'Never scanned.'))
+  await writeSkill(skills, ['a', 'reachable'], skillMd('reachable', 'Within the bound.'))
+  await writeSkill(skills, ['a', 'b', 'too-deep'], skillMd('too-deep', 'Beyond the bound.'))
+
+  const { provider } = mountPreset({ roots: [skills], watch: false, maxDepth: 2 })
+  const candidates = await provider.list({})
+
+  assert.deepEqual(candidates.map((candidate) => candidate.name), ['reachable'])
+})
+
+test('preset mount never adds project or user roots the host provider would use', async () => {
+  const skills = await makeRoot()
+  await writeSkill(skills, ['preset-only'], skillMd('preset-only', 'Owned by the preset.'))
+  const project = await makeRoot()
+  await mkdir(join(project, '.git'), { recursive: true })
+  await writeSkill(project, ['.dsh', 'skills', 'container', 'project-nested'], skillMd('project-nested', 'Host root.'))
+
+  const { provider } = mountPreset({ roots: [skills], watch: false })
+  const resolved = await provider.roots(project)
+  assert.deepEqual(resolved.map((root) => root.path), [skills])
+  const candidates = await provider.list({ cwd: project })
+  assert.deepEqual(candidates.map((candidate) => candidate.name), ['preset-only'])
+})
+
+test('preset mount keeps the .dsh exclusion even when ignoreDirs omits it', async () => {
+  const skills = await makeRoot()
+  await writeSkill(skills, ['.dsh', 'inside'], skillMd('inside-dsh', 'Still skipped.'))
+  const { provider } = mountPreset({ roots: [skills], watch: false, ignoreDirs: [] })
+  assert.deepEqual(await provider.list({}), [])
+})
+
+test('preset mount get() returns the body and the preset provider name', async () => {
+  const skills = await makeRoot()
+  await writeSkill(skills, ['container', 'loader'], skillMd('loader', 'Loads.', '', 'Preset body.'))
+  const { provider } = mountPreset({ roots: [skills], watch: false })
+  const [candidate] = await provider.list({})
+  const definition = await provider.get(candidate)
+  assert.equal(definition.provider, 'utils-preset-skills')
+  assert.equal(definition.content.includes('Preset body.'), true)
+})
+
+test('the preset-skills row module is a mountable plugin with its own schema', async () => {
+  const plugin = await import('../lib/preset-skills.js')
+  assert.equal(plugin.name, 'utils-preset-skills')
+  assert.deepEqual(plugin.inject, ['skills'])
+  const resolved = plugin.Config({})
+  assert.equal(resolved.minDepth, 1)
+  assert.equal(resolved.maxDepth, 8)
+  assert.deepEqual(resolved.roots, [])
+
+  const skills = await makeRoot()
+  await writeSkill(skills, ['repo', 'bundle'], skillMd('module-skill', 'Through the row module.'))
+  const ctx = fakeCtx()
+  plugin.apply(ctx, { roots: [skills], watch: false })
+  assert.equal(ctx.registrations.length, 1)
+  const provider = ctx.registrations[0]({ signal: new AbortController().signal, invalidate: () => {} })
+  assert.equal(provider.name, 'utils-preset-skills')
+  assert.deepEqual((await provider.list({})).map((candidate) => candidate.name), ['module-skill'])
+})

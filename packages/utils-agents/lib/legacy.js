@@ -22,6 +22,15 @@ import { discoverPresets } from './presets.js';
 import { AgentsError, errorMessage, normalizeOptions, serviceOf, } from './util.js';
 /** Error marker for a preset directory the legacy bridge cannot register yet. */
 const MISSING_COMPOSITION = '缺少 agent.cordis.yml';
+/** Row id of the preset-scoped recursive discovery this bridge injects. */
+export const PRESET_SKILLS_ROW_ID = 'dsh-utils-preset-skills';
+/**
+ * Module specifier of the preset-scoped discovery plugin: a `file:` URL next
+ * to this compiled file. Preset rows resolve from the profile's base URL, and
+ * the loader imports absolute rows through Node's own loader; a file URL is
+ * the one form that cannot drift from the running copy.
+ */
+const PRESET_SKILLS_MODULE = new URL('./preset-skills.js', import.meta.url).href;
 /**
  * The loader's `!!js` YAML dialect, so a composition parses to exactly the
  * expression nodes the host Include plugin would produce. A `!!js` scalar keeps
@@ -55,9 +64,46 @@ function parseComposition(text, filename) {
     }
     return data;
 }
-/** Content-plus-metadata key; a change re-registers the preset. */
-function signatureOf(content, preset) {
-    return content + '\u0000' + preset.name + '\u0000' + preset.description;
+/**
+ * Content-plus-metadata key; a change re-registers the preset. The injected
+ * discovery row depends on the preset path and the two preset-skill settings,
+ * so those join the key.
+ */
+function signatureOf(content, preset, options) {
+    return [
+        content,
+        preset.name,
+        preset.description,
+        preset.path,
+        options.presetSkillsRecursive ? 'recursive' : 'flat',
+        String(options.presetSkillsMaxDepth),
+    ].join('\u0000');
+}
+/**
+ * Append this preset's own recursive discovery row, unless the composition
+ * already declares it. The row is mounted inside the preset's standing
+ * composition, so its candidates stay in that preset's skill layer; the file
+ * on disk is never edited.
+ * @param rows - parsed composition rows.
+ * @param preset - preset directory the rows belong to.
+ * @param options - normalized settings.
+ * @returns rows plus the injected row when recursion is enabled.
+ */
+function withPresetSkills(rows, preset, options) {
+    if (!options.presetSkillsRecursive)
+        return rows;
+    if (rows.some((row) => row.id === PRESET_SKILLS_ROW_ID))
+        return rows;
+    return [...rows, {
+            id: PRESET_SKILLS_ROW_ID,
+            name: PRESET_SKILLS_MODULE,
+            config: {
+                roots: [join(preset.path, 'skills')],
+                minDepth: 1,
+                maxDepth: options.presetSkillsMaxDepth,
+                watch: true,
+            },
+        }];
 }
 /** Drop one registration this bridge made, ignoring a disposal failure. */
 async function release(ctx, record) {
@@ -145,13 +191,13 @@ export function createLegacyBridge(ctx, config) {
                 });
                 continue;
             }
-            const signature = signatureOf(content, preset);
+            const signature = signatureOf(content, preset, options);
             if (recorded !== undefined && recorded.signature === signature)
                 continue;
             const nextOrder = recorded?.order ?? allocate();
             let plugins;
             try {
-                plugins = parseComposition(content, composition);
+                plugins = withPresetSkills(parseComposition(content, composition), preset, options);
             }
             catch (error) {
                 // Keep a live registration running when an edit no longer parses.

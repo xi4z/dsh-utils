@@ -47,12 +47,18 @@ export function normalizeOptions(config) {
         nestedDepth: clamp(refValue(config?.nestedDepth, 3), 1, 8),
         defaultRepoUrl: stringValue(refValue(config?.defaultRepoUrl, ''), ''),
         defaultBranch: stringValue(refValue(config?.defaultBranch, 'main'), 'main'),
+        presetSkillsRecursive: refValue(config?.presetSkillsRecursive, true) !== false,
+        presetSkillsMaxDepth: clamp(refValue(config?.presetSkillsMaxDepth, DEFAULT_PRESET_SKILLS_MAX_DEPTH), 1, MAX_PRESET_SKILLS_MAX_DEPTH),
         updateCheck: refValue(config?.updateCheck, true) === true,
         updateCheckIntervalHours: clamp(refValue(config?.updateCheckIntervalHours, DEFAULT_UPDATE_INTERVAL_HOURS), 1, MAX_UPDATE_INTERVAL_HOURS),
         updateRegistry: registryValue(refValue(config?.updateRegistry, DEFAULT_UPDATE_REGISTRY)),
         updateAutoInstall: refValue(config?.updateAutoInstall, true) === true,
     };
 }
+/** Deepest level the preset-scoped recursive discovery walks by default. */
+export const DEFAULT_PRESET_SKILLS_MAX_DEPTH = 8;
+/** Upper bound for the preset-scoped discovery depth. */
+export const MAX_PRESET_SKILLS_MAX_DEPTH = 16;
 /** npm registry asked for the published version of this bundle. */
 export const DEFAULT_UPDATE_REGISTRY = 'https://registry.npmjs.org';
 /** Hours between two automatic published-version checks. */

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { Config, apply, inject, name, ROUTE_PATHS } from '../lib/index.js'
+import { PRESET_SKILLS_ROW_ID } from '../lib/legacy.js'
 import { updateSkillRepositories } from '../lib/global-repo.js'
 import { submoduleSshOverrides } from '../lib/git.js'
 import { readUtilsConfig } from '../lib/utils-config.js'
@@ -55,6 +56,9 @@ function fakeCtx(connection, cwd, registry, profileDir) {
     effects,
     get(name) {
       return servicesWithProfile[name]
+    },
+    on() {
+      return () => {}
     },
     effect(execute, label) {
       effects.push({ label, disposer: execute() })
@@ -126,6 +130,23 @@ function fakeRegistry() {
   }
 }
 
+/** The module specifier the bridge injects for its preset-scoped discovery row. */
+const PRESET_SKILLS_MODULE = new URL('../lib/preset-skills.js', import.meta.url).href
+
+/** The row shape a directory preset receives by default. */
+function presetSkillsRow(preset, maxDepth = 8) {
+  return {
+    id: PRESET_SKILLS_ROW_ID,
+    name: PRESET_SKILLS_MODULE,
+    config: {
+      roots: [join(preset, 'skills')],
+      minDepth: 1,
+      maxDepth,
+      watch: true,
+    },
+  }
+}
+
 async function setup(t, options = {}) {
   const root = await mkdtemp(join(tmpdir(), 'dsh-wb-'))
   const home = join(root, 'home')
@@ -180,6 +201,8 @@ test('the merged component exports one identity and one config schema', () => {
   const resolved = Config({})
   assert.deepEqual(resolved.disabledSkills.get(), [])
   assert.equal(resolved.minDepth.get(), 2)
+  assert.equal(resolved.presetSkillsRecursive.get(), true)
+  assert.equal(resolved.presetSkillsMaxDepth.get(), 8)
   assert.equal(resolved.maxBytes.get(), 524288)
 })
 
@@ -222,7 +245,10 @@ test('registers directory presets into the live agent preset registry', async (t
   const definition = registry.rows.find((row) => row.id === 'demo')
   assert.ok(definition, 'demo was registered')
   assert.equal(definition.name, 'Demo preset')
-  assert.deepEqual(definition.plugins, [{ id: 'demo-persona', name: 'cordis:group', group: true, config: [] }])
+  assert.deepEqual(definition.plugins, [
+    { id: 'demo-persona', name: 'cordis:group', group: true, config: [] },
+    presetSkillsRow(preset),
+  ])
   assert.equal(preset.endsWith('demo'), true)
 })
 
@@ -242,12 +268,73 @@ test('passes !!js composition nodes through to the registry', async (t) => {
   await call(connection, ROUTE_PATHS.list, { query: { sessionId: 'test' } })
   const definition = registry.rows.find((row) => row.id === 'demo')
   assert.ok(definition, 'demo was registered')
-  assert.equal(definition.plugins.length, 2)
+  assert.equal(definition.plugins.length, 3)
   assert.deepEqual(definition.plugins[1], {
     id: 'demo-tool',
     name: '@deepseek-ai/dsh-tool-bash',
     disabled: { __jsExpr: "process.platform === 'win32'" },
   })
+  assert.deepEqual(definition.plugins[2], presetSkillsRow(preset))
+})
+
+test('preset-scoped recursive discovery is on by default, with the configured depth', async (t) => {
+  const registry = fakeRegistry()
+  const { connection, preset } = await setup(t, { registry })
+  await call(connection, ROUTE_PATHS.list, { query: { sessionId: 'test' } })
+  const definition = registry.rows.find((row) => row.id === 'demo')
+  const row = definition.plugins.find((plugin) => plugin.id === PRESET_SKILLS_ROW_ID)
+  assert.ok(row, 'the discovery row is injected')
+  assert.equal(row.name, PRESET_SKILLS_MODULE)
+  assert.deepEqual(row.config, presetSkillsRow(preset).config)
+})
+
+test('presetSkillsRecursive false keeps presets at the built-in one-level scan', async (t) => {
+  const registry = fakeRegistry()
+  const { connection } = await setup(t, { registry, config: { presetSkillsRecursive: false } })
+  await call(connection, ROUTE_PATHS.list, { query: { sessionId: 'test' } })
+  const definition = registry.rows.find((row) => row.id === 'demo')
+  assert.deepEqual(definition.plugins, [{ id: 'demo-persona', name: 'cordis:group', group: true, config: [] }])
+})
+
+test('presetSkillsMaxDepth bounds the injected scan', async (t) => {
+  const registry = fakeRegistry()
+  const { connection, preset } = await setup(t, { registry, config: { presetSkillsMaxDepth: 3 } })
+  await call(connection, ROUTE_PATHS.list, { query: { sessionId: 'test' } })
+  const definition = registry.rows.find((row) => row.id === 'demo')
+  assert.deepEqual(definition.plugins.at(-1), presetSkillsRow(preset, 3))
+})
+
+test('a live preset-skills setting re-registers the preset with the new depth', async (t) => {
+  const registry = fakeRegistry()
+  let maxDepth = 8
+  const { connection } = await setup(t, { registry, config: { presetSkillsMaxDepth: { get: () => maxDepth } } })
+  await call(connection, ROUTE_PATHS.list, { query: { sessionId: 'test' } })
+  assert.equal(registry.rows[0].plugins.at(-1).config.maxDepth, 8)
+
+  maxDepth = 4
+  await call(connection, ROUTE_PATHS.list, { query: { sessionId: 'test' } })
+  assert.equal(registry.rows.length, 1, 'the old registration is released')
+  assert.equal(registry.rows[0].plugins.at(-1).config.maxDepth, 4)
+})
+
+test('a composition that already declares the discovery row keeps its own', async (t) => {
+  const registry = fakeRegistry()
+  const { connection, preset } = await setup(t, { registry })
+  await writeFile(join(preset, 'agent.cordis.yml'), [
+    '- id: demo-persona',
+    '  name: cordis:group',
+    '  group: true',
+    '  config: []',
+    '- id: ' + PRESET_SKILLS_ROW_ID,
+    '  name: /opt/custom/preset-skills.js',
+    '  config:',
+    '    roots: [/opt/custom/skills]',
+    '',
+  ].join('\n'))
+  await call(connection, ROUTE_PATHS.list, { query: { sessionId: 'test' } })
+  const definition = registry.rows.find((row) => row.id === 'demo')
+  assert.equal(definition.plugins.length, 2)
+  assert.equal(definition.plugins[1].name, '/opt/custom/preset-skills.js')
 })
 
 test('re-registers a directory preset when its composition changes', async (t) => {
@@ -1464,7 +1551,10 @@ test('registers a synced shared preset in the live preset registry', async (t) =
   assert.equal(synced.response.status, 200, JSON.stringify(synced.body))
   const definition = registry.rows.find((row) => row.id === 'team')
   assert.ok(definition, 'synced preset was registered')
-  assert.deepEqual(definition.plugins, [{ id: 'shared-persona', name: 'cordis:group', group: true, config: [] }])
+  assert.deepEqual(definition.plugins, [
+    { id: 'shared-persona', name: 'cordis:group', group: true, config: [] },
+    presetSkillsRow(join(home, '.agent-presets', 'team')),
+  ])
 })
 
 test('rejects traversal file ids and invalid repo settings', async (t) => {

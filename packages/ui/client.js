@@ -49,6 +49,8 @@ window.__ModuleLoader__.load({
       { key: 'followSymlinks', label: '跟随符号链接', kind: 'boolean', hint: '跟随符号链接目录，带环路保护。' },
       { key: 'extraRoots', label: '追加技能根', kind: 'lines', hint: '每行一个绝对路径。' },
       { key: 'ignoreDirs', label: '忽略的目录名', kind: 'lines', hint: '每行一个目录名，永不进入。' },
+      { key: 'presetSkillsRecursive', label: '预设技能递归发现', kind: 'boolean', hint: '为每个目录预设自动挂载递归发现：预设 skills/ 下的容器目录、技能仓库与子模块里的 SKILL.md 都能被该预设加载；关闭后预设只保留内置的一级扫描。' },
+      { key: 'presetSkillsMaxDepth', label: '预设技能最大深度', kind: 'number', min: 1, max: 16, hint: '以预设自己的 skills/ 为根的最深扫描层级。' },
     ]
 
     const APPROVAL_FIELDS = [

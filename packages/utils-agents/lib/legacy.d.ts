@@ -17,6 +17,8 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import { type AgentsConfig } from './util.js';
+/** Row id of the preset-scoped recursive discovery this bridge injects. */
+export declare const PRESET_SKILLS_ROW_ID = "dsh-utils-preset-skills";
 /** Live status for one directory preset. */
 export interface LegacyStatus {
     readonly registered: boolean;

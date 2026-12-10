@@ -64,6 +64,8 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     followSymlinks: z<boolean, boolean, "volatile-defined">;
     extraRoots: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
     ignoreDirs: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
+    presetSkillsRecursive: z<boolean, boolean, "volatile-defined">;
+    presetSkillsMaxDepth: z<number, number, "volatile-defined">;
     disabledSkills: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
     maxBytes: z<number, number, "volatile-defined">;
     presetDirs: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
@@ -90,6 +92,8 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     followSymlinks: z<boolean, boolean, "volatile-defined">;
     extraRoots: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
     ignoreDirs: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
+    presetSkillsRecursive: z<boolean, boolean, "volatile-defined">;
+    presetSkillsMaxDepth: z<number, number, "volatile-defined">;
     disabledSkills: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
     maxBytes: z<number, number, "volatile-defined">;
     presetDirs: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;

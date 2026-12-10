@@ -20,6 +20,11 @@
       "default": "./lib/index.js"
     },
     "./locale/*.json": "./locale/*.json",
+    "./preset-skills": {
+      "types": "./lib/preset-skills.d.ts",
+      "import": "./lib/preset-skills.js",
+      "default": "./lib/preset-skills.js"
+    },
     "./src/*": "./src/*",
     "./package.json": "./package.json"
   },

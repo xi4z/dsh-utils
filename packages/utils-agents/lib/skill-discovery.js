@@ -10,6 +10,11 @@
  * `@xi4z/dsh-utils-main` component; the bundle now mounts it as part of
  * `@xi4z/dsh-utils-utils-agents`.
  *
+ * The same scan also serves a second mount: {@link applyPresetSkillDiscovery}
+ * registers a fixed-root provider inside one preset's standing composition,
+ * so that preset's own `skills/` tree (a cloned skill repository and its
+ * submodules) is discovered recursively without entering the global catalog.
+ *
  * @module @xi4z/dsh-utils-utils-agents/skill-discovery
  */
 import { watch } from 'node:fs';
@@ -20,6 +25,8 @@ import { repoSkillsDir } from './repo-config.js';
 import { readUtilsConfig } from './utils-config.js';
 /** Provider name reported in the skill catalog. */
 export const PROVIDER_NAME = 'utils-agents';
+/** Provider name of the preset-scoped mount; lives in that preset's own layer. */
+export const PRESET_PROVIDER_NAME = 'utils-preset-skills';
 /** Largest `SKILL.md` this provider reads; a bigger file is not a usable skill. */
 export const SKILL_FILE_MAX_BYTES = 1024 * 1024;
 /** Ranks sit one step below the shipped filesystem provider, so flat skills win collisions. */
@@ -64,14 +71,40 @@ const WATCHER_IDLE_MS = 30 * 60_000;
  * @returns a handle that refreshes the catalog from outside the provider.
  */
 export function applySkillDiscovery(ctx, config) {
+    return mountProvider(ctx, config, false);
+}
+/**
+ * Register a preset-scoped recursive provider on the `skills` registry.
+ *
+ * The row is mounted inside one preset's standing composition, so the
+ * registry files its candidates under that preset's layer alone. Roots are
+ * fixed at mount time (normally the preset's `skills/` directory), which is
+ * what lets a cloned skill repository and its submodules reach only the
+ * agents running on that preset.
+ * @param ctx - preset-scoped plugin context carrying `skills`.
+ * @param config - optional row config; see {@link normalizePresetConfig}.
+ * @returns a handle that refreshes the preset's catalog from outside.
+ */
+export function applyPresetSkillDiscovery(ctx, config) {
+    return mountProvider(ctx, config, true);
+}
+/**
+ * Shared registration path for both mounts.
+ * @param ctx - plugin context carrying `skills`.
+ * @param config - raw row config for the chosen mode.
+ * @param fixed - true for the preset-scoped, fixed-root provider.
+ * @returns a handle that refreshes the catalog from outside the provider.
+ */
+function mountProvider(ctx, config, fixed) {
+    const label = fixed ? 'utils-preset-skills' : 'utils-agents skills';
     const registry = ctx.skills;
     if (registry === undefined || typeof registry.registerProvider !== 'function') {
-        ctx.logger.warn('utils-agents skills: the host provides no skill registry; nested discovery is off');
+        ctx.logger.warn(label + ': the host provides no skill registry; discovery is off');
         return { refresh() { } };
     }
     let provider;
     registry.registerProvider((control) => {
-        provider = new RecursiveSkillProvider(ctx, control, config);
+        provider = new RecursiveSkillProvider(ctx, control, config, fixed);
         return provider;
     });
     ctx.on('settings/document-updated', () => provider?.syncOptions());
@@ -79,15 +112,16 @@ export function applySkillDiscovery(ctx, config) {
         yield async () => {
             await provider?.dispose();
         };
-    }, 'utils-agents skills: watcher');
+    }, label + ': watcher');
     return { refresh: () => provider?.refresh() };
 }
 /** Provider that adds nested `SKILL.md` bundles to the skill catalog. */
 class RecursiveSkillProvider {
-    name = PROVIDER_NAME;
+    name;
     ctx;
     control;
     config;
+    fixed;
     localOptions;
     options;
     watchers = new Map();
@@ -97,12 +131,17 @@ class RecursiveSkillProvider {
      * @param ctx - plugin context.
      * @param control - registry registration control.
      * @param config - raw row config, including Loader volatile references.
+     * @param fixed - true for the preset-scoped, fixed-root mount.
      */
-    constructor(ctx, control, config) {
+    constructor(ctx, control, config, fixed) {
+        this.name = fixed ? PRESET_PROVIDER_NAME : PROVIDER_NAME;
         this.ctx = ctx;
         this.control = control;
         this.config = config;
-        this.localOptions = normalizeConfigOr(ctx, config);
+        this.fixed = fixed;
+        this.localOptions = fixed
+            ? normalizePresetConfigOr(ctx, config)
+            : normalizeConfigOr(ctx, config);
         this.options = this.localOptions;
         control.signal.addEventListener('abort', () => {
             void this.dispose();
@@ -142,12 +181,15 @@ class RecursiveSkillProvider {
     syncOptions() {
         if (this.disposed)
             return;
+        const label = this.fixed ? 'utils-preset-skills' : 'utils-agents skills';
         let next;
         try {
-            next = normalizeConfig(this.ctx, this.config);
+            next = this.fixed
+                ? normalizePresetConfig(this.ctx, this.config)
+                : normalizeConfig(this.ctx, this.config);
         }
         catch (error) {
-            this.ctx.logger.warn(`utils-agents skills: ignoring invalid settings: ${errorMessage(error)}`);
+            this.ctx.logger.warn(label + ': ignoring invalid settings: ' + errorMessage(error));
             return;
         }
         if (sameOptions(next, this.localOptions))
@@ -167,7 +209,9 @@ class RecursiveSkillProvider {
      * rest are filled from `<checkout>/utils.config`.
      */
     async refreshOptions() {
-        if (this.disposed)
+        // The preset mount scans exactly its own roots; repository-carried
+        // defaults describe the shared checkout and must not reshape them.
+        if (this.disposed || this.fixed)
             return;
         let repoDefaults;
         try {
@@ -222,6 +266,15 @@ class RecursiveSkillProvider {
         await this.refreshOptions();
         const roots = [];
         const startDepth = this.options.minDepth;
+        if (this.fixed) {
+            // The preset mount owns exactly the roots its row declares, starting at
+            // `minDepth` so the flat skill level is covered even when the preset's
+            // composition does not mount that directory itself.
+            for (const path of this.options.extraRoots) {
+                roots.push({ path, source: 'custom', rank: RANKS.custom, startDepth });
+            }
+            return dedupeRoots(roots);
+        }
         if (this.options.includeProjectRoots && typeof cwd === 'string' && cwd.length > 0) {
             const projectRoot = await findProjectRoot(resolve(cwd), this.ctx);
             roots.push({ path: join(projectRoot, '.dsh', 'skills'), source: 'project-dsh', rank: RANKS['project-dsh'], startDepth });
@@ -919,6 +972,59 @@ function normalizeConfig(ctx, raw) {
     options.includeSkillRepositories = booleanOption('includeSkillRepositories', value('includeSkillRepositories') ?? SKILL_DISCOVERY_DEFAULTS.includeSkillRepositories);
     options.followSymlinks = booleanOption('followSymlinks', value('followSymlinks') ?? SKILL_DISCOVERY_DEFAULTS.followSymlinks);
     options.extraRoots = stringArray('extraRoots', value('extraRoots') ?? SKILL_DISCOVERY_DEFAULTS.extraRoots).map((path) => resolve(path));
+    options.ignoreDirs = stringArray('ignoreDirs', value('ignoreDirs') ?? SKILL_DISCOVERY_DEFAULTS.ignoreDirs);
+    return options;
+}
+/**
+ * Validate and normalize preset-row config, falling back to safe defaults.
+ * @param ctx - preset-scoped plugin context.
+ * @param raw - raw row config.
+ * @returns normalized options.
+ */
+function normalizePresetConfigOr(ctx, raw) {
+    try {
+        return normalizePresetConfig(ctx, raw);
+    }
+    catch (error) {
+        // Same rule as the host mount: a malformed row must not abort activation.
+        ctx.logger.warn(`utils-preset-skills: invalid discovery config, using defaults: ${errorMessage(error)}`);
+        return presetDefaults();
+    }
+}
+/** Defaults for the preset mount: no inferred roots, flat level included. */
+function presetDefaults() {
+    return {
+        ...SKILL_DISCOVERY_DEFAULTS,
+        minDepth: 1,
+        includeProjectRoots: false,
+        includeUserRoots: false,
+        includeSkillRepositories: false,
+    };
+}
+/**
+ * Normalize one preset-scoped row: explicit roots only, depth >= 1.
+ * @param ctx - preset-scoped plugin context for warnings about unknown keys.
+ * @param raw - raw row config.
+ * @returns normalized options.
+ */
+function normalizePresetConfig(ctx, raw) {
+    const root = (unwrap(raw) ?? {});
+    if (typeof root !== 'object' || Array.isArray(root))
+        throw new TypeError('utils-preset-skills: config must be an object');
+    const known = new Set(['roots', 'minDepth', 'maxDepth', 'watch', 'debounceMs', 'pollIntervalMs', 'followSymlinks', 'ignoreDirs']);
+    for (const key of Object.keys(root)) {
+        if (!known.has(key))
+            ctx.logger.warn(`utils-preset-skills: unknown config key "${key}" ignored`);
+    }
+    const value = (key) => unwrap(root[key]);
+    const options = presetDefaults();
+    options.minDepth = positiveInteger('minDepth', value('minDepth') ?? 1, 1);
+    options.maxDepth = Math.max(positiveInteger('maxDepth', value('maxDepth') ?? SKILL_DISCOVERY_DEFAULTS.maxDepth, 1), options.minDepth);
+    options.debounceMs = nonNegativeInteger('debounceMs', value('debounceMs') ?? SKILL_DISCOVERY_DEFAULTS.debounceMs);
+    options.pollIntervalMs = positiveInteger('pollIntervalMs', value('pollIntervalMs') ?? SKILL_DISCOVERY_DEFAULTS.pollIntervalMs, 250);
+    options.watch = booleanOption('watch', value('watch') ?? SKILL_DISCOVERY_DEFAULTS.watch);
+    options.followSymlinks = booleanOption('followSymlinks', value('followSymlinks') ?? SKILL_DISCOVERY_DEFAULTS.followSymlinks);
+    options.extraRoots = stringArray('roots', value('roots') ?? []).map((path) => resolve(path));
     options.ignoreDirs = stringArray('ignoreDirs', value('ignoreDirs') ?? SKILL_DISCOVERY_DEFAULTS.ignoreDirs);
     return options;
 }

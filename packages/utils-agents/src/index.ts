@@ -130,6 +130,11 @@ export const Config = z.object({
     .description('额外的技能根目录。').volatile(),
   ignoreDirs: z.array(z.string().min(1)).default([...SKILL_DISCOVERY_DEFAULTS.ignoreDirs])
     .description('递归时永不进入的目录名；.dsh 始终排除。').volatile(),
+  // -- preset-scoped recursive discovery (the bridge mounts it per preset) --
+  presetSkillsRecursive: z.boolean().default(true)
+    .description('目录预设默认挂载递归技能发现：预设 skills/ 下的容器目录、技能仓库与子模块里的 SKILL.md 都能被该预设加载；关闭后预设只保留内置的一级扫描。').volatile(),
+  presetSkillsMaxDepth: z.natural().min(1).max(16).default(8)
+    .description('预设技能递归发现的最深层级（以预设自己的 skills/ 为根，根为 0）。').volatile(),
   // -- model-facing skill visibility (merged from @xi4z/dsh-utils-skill-panel) --
   disabledSkills: z.array(z.string()).default([])
     .description('模型技能目录里隐藏的技能名；仍可手动加载。').volatile(),
@@ -203,6 +208,13 @@ export function apply(ctx: Context, config: UtilsAgentsConfig = {}): void {
   const updates = createUpdateChecker(ctx, () => normalizeOptions(config))
   startUpdateWatcher(ctx, updates, () => normalizeOptions(config))
   ctx.effect(() => () => { void legacy.dispose() }, 'utils-agents: legacy preset bridge')
+  // Saving settings can change what a preset registers (preset roots and the
+  // injected discovery depth), so re-run the signature check on every save.
+  ctx.on('settings/document-updated', () => {
+    void legacy.ensure().catch((error) => {
+      ctx.logger.warn('utils-agents: legacy preset registration failed: ' + String(error))
+    })
+  })
   // Register directory presets as soon as the registry exists, so the normal
   // preset picker sees them even before the Utils panel is opened.
   ctx.inject(['agentPresets'], () => {

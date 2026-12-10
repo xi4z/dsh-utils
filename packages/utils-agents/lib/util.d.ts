@@ -36,6 +36,8 @@ export interface AgentsConfig {
     readonly nestedDepth?: MaybeRef<number>;
     readonly defaultRepoUrl?: MaybeRef<string>;
     readonly defaultBranch?: MaybeRef<string>;
+    readonly presetSkillsRecursive?: MaybeRef<boolean>;
+    readonly presetSkillsMaxDepth?: MaybeRef<number>;
     readonly updateCheck?: MaybeRef<boolean>;
     readonly updateCheckIntervalHours?: MaybeRef<number>;
     readonly updateRegistry?: MaybeRef<string>;
@@ -52,6 +54,8 @@ export interface Options {
     readonly nestedDepth: number;
     readonly defaultRepoUrl: string;
     readonly defaultBranch: string;
+    readonly presetSkillsRecursive: boolean;
+    readonly presetSkillsMaxDepth: number;
     readonly updateCheck: boolean;
     readonly updateCheckIntervalHours: number;
     readonly updateRegistry: string;
@@ -127,6 +131,10 @@ export interface TargetStatus {
 }
 /** Normalize the volatile row settings once per request. */
 export declare function normalizeOptions(config: AgentsConfig | undefined): Options;
+/** Deepest level the preset-scoped recursive discovery walks by default. */
+export declare const DEFAULT_PRESET_SKILLS_MAX_DEPTH = 8;
+/** Upper bound for the preset-scoped discovery depth. */
+export declare const MAX_PRESET_SKILLS_MAX_DEPTH = 16;
 /** npm registry asked for the published version of this bundle. */
 export declare const DEFAULT_UPDATE_REGISTRY = "https://registry.npmjs.org";
 /** Hours between two automatic published-version checks. */

@@ -256,6 +256,8 @@ function fakeCtx({ served = ['dsh-approval-policy', 'dsh-approval-qq', 'dsh-noti
     followSymlinks: false,
     extraRoots: ['D:/Core/Projects/Skill'],
     ignoreDirs: ['.system', 'node_modules', '.git'],
+    presetSkillsRecursive: true,
+    presetSkillsMaxDepth: 8,
     disabledSkills: [],
     maxBytes: 524288,
     presetDirs: [],
@@ -557,6 +559,22 @@ test('skill page: toggling the watch switch writes a boolean', async () => {
   await clickSave(tree)
 
   assert.deepEqual(skillForm.calls[0].ops, [{ op: 'set', path: ['watch'], value: false }])
+})
+
+test('skill page: preset-scoped recursive discovery and its depth are editable', async () => {
+  const { registrations, skillForm } = await mountClient()
+  const page = registrations.find(({ options }) => options.key === '@xi4z/dsh-utils#utils-agents').component
+
+  let tree = render(createElement(page, {}))
+  checkbox(tree, '预设技能递归发现').props.onChange({ target: { checked: false } })
+  fieldControl(tree, '预设技能最大深度').props.onChange({ target: { value: '6' } })
+  tree = render(createElement(page, {}))
+  await clickSave(tree)
+
+  assert.deepEqual(skillForm.calls[0].ops, [
+    { op: 'set', path: ['presetSkillsRecursive'], value: false },
+    { op: 'set', path: ['presetSkillsMaxDepth'], value: 6 },
+  ])
 })
 
 test('approval page: origins are a checkbox set stored in canonical order', async () => {
