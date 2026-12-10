@@ -41,6 +41,7 @@ function fakeContext(roots, services = {}) {
     get(name) {
       return services[name]
     },
+    listeners,
     logs,
     on(event, optionsOrHandler, maybeHandler) {
       const handler = typeof optionsOrHandler === 'function' ? optionsOrHandler : maybeHandler
@@ -1211,4 +1212,108 @@ test('without an llm service the reply falls back to the plain cut', async (t) =
 
   assert.equal(mock.requests.length, 1)
   assert.ok(mock.requests[0].body.message.includes('…'), mock.requests[0].body.message)
+})
+
+// ---- 提问卡片：单题单选的选项按钮 ----
+
+/** Minimal relay stub: records every card call and reports a click. */
+async function startRelayMock(choice = '1') {
+  const requests = []
+  const server = createServer((request, response) => {
+    let raw = ''
+    request.on('data', (chunk) => { raw += chunk })
+    request.on('end', () => {
+      requests.push({ method: request.method, url: request.url, headers: request.headers, body: raw ? JSON.parse(raw) : undefined })
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(request.method === 'GET' ? JSON.stringify({ state: 'clicked', choice }) : '{}')
+    })
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+  return { requests, port, close: () => new Promise((resolve) => server.close(resolve)) }
+}
+
+test('a single-select question is answered from the card with no text push', async (t) => {
+  const text = await startMock()
+  const relay = await startRelayMock('1')
+  t.after(() => text.close())
+  t.after(() => relay.close())
+  const ctx = fakeContext([], {
+    utilsApprovalRelay: { relayInfo: () => ({ relayUrl: `http://127.0.0.1:${relay.port}`, sharedKey: 'shared' }) },
+  })
+  apply(ctx, {
+    enabled: true,
+    transport: 'onebot',
+    endpoint: `http://127.0.0.1:${text.port}`,
+    targetType: 'private',
+    targetId: '10001',
+    questionDelayMs: 30,
+    dryRun: false,
+    timeoutMs: 3000,
+  })
+  const session = { id: 's-q1', header: { cwd: '/root/core' } }
+  const questions = [{ id: 'q1', question: '选哪个？', options: [{ label: 'A' }, { label: 'B' }] }]
+  ctx.emit('session/event', session, {
+    type: 'tool/call',
+    data: { callId: 'call-1', name: 'ask_user_question', arguments: JSON.stringify({ questions }) },
+  })
+
+  const answerer = ctx.listeners.get('user-questions/request')[0]
+  assert.equal(typeof answerer, 'function')
+  const answer = await answerer(
+    { questions, agent: { id: 's-q1', session: { header: { cwd: '/root/core' } } }, wait: { callId: 'call-1' } },
+    () => new Promise(() => {}),
+  )
+  await settle(200)
+
+  assert.deepEqual(answer, { answers: [{ id: 'q1', selected: ['B'] }] })
+  assert.equal(text.requests.length, 0, 'the card replaces the text push')
+  const created = relay.requests.find((request) => request.method === 'POST' && request.body?.choices)
+  assert.ok(created, 'a card with choices was created')
+  assert.deepEqual(created.body.choices, ['A', 'B'])
+  assert.match(created.body.markdown, /选哪个？/)
+  const settled = relay.requests.find((request) => request.url.endsWith('/settle'))
+  assert.equal(settled.body.outcome, 'answered')
+  assert.equal(settled.headers['x-approval-key'], 'shared')
+})
+
+test('a multi-question request is not carded and keeps the text push', async (t) => {
+  const text = await startMock()
+  const relay = await startRelayMock()
+  t.after(() => text.close())
+  t.after(() => relay.close())
+  const ctx = fakeContext([], {
+    utilsApprovalRelay: { relayInfo: () => ({ relayUrl: `http://127.0.0.1:${relay.port}`, sharedKey: 'shared' }) },
+  })
+  apply(ctx, {
+    enabled: true,
+    transport: 'onebot',
+    endpoint: `http://127.0.0.1:${text.port}`,
+    targetType: 'private',
+    targetId: '10001',
+    questionDelayMs: 30,
+    dryRun: false,
+    timeoutMs: 3000,
+  })
+  const session = { id: 's-q2', header: { cwd: '/root/core' } }
+  const questions = [
+    { id: 'q1', question: '第一个', options: [{ label: 'A' }] },
+    { id: 'q2', question: '第二个', options: [{ label: 'B' }] },
+  ]
+  ctx.emit('session/event', session, {
+    type: 'tool/call',
+    data: { callId: 'call-2', name: 'ask_user_question', arguments: JSON.stringify({ questions }) },
+  })
+
+  const answerer = ctx.listeners.get('user-questions/request')[0]
+  const answer = await answerer(
+    { questions, agent: { id: 's-q2', session: { header: { cwd: '/root/core' } } }, wait: { callId: 'call-2' } },
+    async () => ({ answers: [{ id: 'q1', selected: ['A'] }, { id: 'q2', selected: ['B'] }] }),
+  )
+  await settle(200)
+
+  assert.equal(answer.answers.length, 2)
+  assert.equal(relay.requests.length, 0, 'no card for a batch')
+  assert.equal(text.requests.length, 1, 'the text push still happens')
+  assert.match(text.requests[0].body.message[0].data.text, /需要你回答/)
 })

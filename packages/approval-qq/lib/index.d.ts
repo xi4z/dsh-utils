@@ -2,6 +2,17 @@ import type { Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval/types';
 export declare const name = "dsh-approval-qq";
+/**
+ * Service name other dsh-utils components read to reuse this row's relay
+ * coordinates. `dsh-notify` falls back to it for question cards, so the
+ * write-only shared key is configured once.
+ */
+export declare const RELAY_SERVICE = "utilsApprovalRelay";
+/** Live relay coordinates exposed through {@link RELAY_SERVICE}. */
+export interface ApprovalRelayInfo {
+    relayUrl: string;
+    sharedKey: string;
+}
 /** Settings-page schema. Every key is volatile: reads are live on each request. */
 export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     enabled: z<boolean, boolean, "volatile-defined">;

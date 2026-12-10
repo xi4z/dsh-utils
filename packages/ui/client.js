@@ -110,6 +110,13 @@ window.__ModuleLoader__.load({
       { key: 'notifyOnApproval', label: '等待授权时通知', kind: 'boolean', hint: '审批请求挂起时推送；被自动裁决的不会打扰。' },
       { key: 'notifyOnQuestion', label: '等待回答时通知', kind: 'boolean', hint: 'ask_user_question / 计划确认挂起时推送。' },
       { key: 'questionDelayMs', label: '提问去抖（毫秒）', kind: 'number', min: 0, hint: '窗口内已在界面答复就取消推送。' },
+      { key: 'questionCard', label: '提问发成带选项按钮的 QQ 卡片', kind: 'boolean', hint: '单题单选的提问推成 QQ 卡片，每个选项一个按钮，点一下直接作答；多题/多选/自定义答案仍走网页。需要 relay：默认继承 QQ 审批卡片那一行的 relay 地址与共享密钥。' },
+      { key: 'questionCardRelayUrl', label: '提问卡片 relay 地址', kind: 'text', hint: '留空 = 继承 QQ 审批卡片的 relayUrl；以 /approval 结尾。' },
+      { key: 'questionCardKey', label: '提问卡片共享密钥', kind: 'secret', hint: '只写密钥；留空 = 继承 QQ 审批卡片的 sharedKey。' },
+      { key: 'questionCardMaxOptions', label: '最多几个选项发按钮', kind: 'number', min: 1, max: 9, hint: '超过这个数量的选项列表回退文本通知；9 = 三行 QQ 键盘。' },
+      { key: 'questionCardPollWaitSeconds', label: '等点击的长轮询（秒）', kind: 'number', min: 1, max: 30 },
+      { key: 'questionCardTimeoutMs', label: '提问卡片请求超时（毫秒）', kind: 'number', min: 500 },
+      { key: 'questionCardReceipt', label: '点击后的回执', kind: 'text', hint: '留空 = 静默；支持 {label}，例如「✅ 已回答：{label}」。' },
       { key: 'approvalDelayMs', label: '审批去抖（毫秒）', kind: 'number', min: 0, hint: '窗口内已自动裁决就取消推送。' },
       { key: 'includeSubagents', label: '包含子会话', kind: 'boolean', hint: '默认只通知根会话，避免主会话 + N 个子会话连发。' },
       { key: 'summaryChars', label: '回复摘要长度', kind: 'number', min: 1, hint: '{reply} 纯文本化后的截断长度；也是触发模型摘要的阈值。' },
@@ -2819,7 +2826,7 @@ window.__ModuleLoader__.load({
       const NotifyRowPage = RowPage({
         form: notifyForm, fields: NOTIFY_FIELDS, ns: NOTIFY_NS, directMutate, describeSecrets,
         title: '会话通知',
-        intro: '会话结束、等待回答或等待授权时推送一条消息；出口是 Gotify 网关，多台设备共用一个 QQ 也能分清是谁。',
+        intro: '会话结束、等待回答或等待授权时推送一条消息；出口是 Gotify 网关，多台设备共用一个 QQ 也能分清是谁。单题单选的「等待回答」可推成带选项按钮的 QQ 卡片。',
       })
       const RemoteRowPage = RowPage({
         form: remoteForm, fields: REMOTE_FIELDS, ns: REMOTE_NS, directMutate, describeSecrets,

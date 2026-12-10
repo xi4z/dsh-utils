@@ -7,7 +7,7 @@ DeepSeek Harness 的工具 bundle。根包 `@xi4z/dsh-utils` 只做拼装：`cor
 | utils-agents | `utils-agents` | `@xi4z/dsh-utils-utils-agents` | 技能与预设的宿主：嵌套 `SKILL.md` 发现、模型可见性开关，以及按预设管理 skills、技能仓库与 AGENTS.md |
 | 无人值守审批门控 | `dsh-approval-policy` | `@xi4z/dsh-utils-approval-policy` | 给审批请求设应答窗口，超时 fail-closed；对外发布窗口读数 |
 | QQ 审批卡片 | `dsh-approval-qq` | `@xi4z/dsh-utils-approval-qq` | 把待审批请求推成 QQ 卡片（markdown + 允许／拒绝按钮），按钮点击回填审批结论 |
-| 会话通知 | `dsh-notify` | `@xi4z/dsh-utils-notify` | 会话结束 / 等授权 / 等回答时经 Gotify 网关推送 markdown 排版的固定正文（加粗字段、行内代码、回复引用块）与「跳转至会话」文字超链接 |
+| 会话通知 | `dsh-notify` | `@xi4z/dsh-utils-notify` | 会话结束 / 等授权 / 等回答时经 Gotify 网关推送 markdown 排版的固定正文（加粗字段、行内代码、回复引用块）与「跳转至会话」文字超链接；单题单选的「等待回答」可推成带选项按钮的 QQ 卡片，点一下直接作答 |
 | 反向代理入口 | `dsh-remote` | `@xi4z/dsh-utils-remote` | 本机回环反代：Host/Origin 改写后转发给 DSH Web，供自备隧道发布界面；desktop profile 保持原版桌面 UI 并由宿主自举首次鉴权 |
 | 浏览器界面 | `utils-ui` | `@xi4z/dsh-utils-ui` | 各宿主行的配置页 + 右侧栏 utils-agents 面板；宿主侧只有空 `apply()` |
 | 上游流失败重试 | `dsh-retry` | `@xi4z/dsh-utils-retry` | 模型流以配置的上游错误（默认 `upstream SSE stream`）结束时，在同一个 agent step 内按有界指数退避自动重试 |
@@ -426,6 +426,8 @@ DSH 的预设除了目录版，还可能来自 Cordis 声明（随包内置的 `
 | relay（`gotify-qq-relay`） | 发卡、收 `INTERACTION_CREATE`、3 秒内 ack、存点击、点击后发被动回执 |
 | 无人值守门控（`approval-policy`） | 唯一期限：`windowSeconds`。本组件通过 `approvalPolicyInfo` 服务读它，不自己设 TTL |
 
+本行还通过 `utilsApprovalRelay` 服务发布实时的 `relayUrl` / `sharedKey`，供 `dsh-notify` 的提问卡片继承，避免同一把只写密钥在设置页填两遍。
+
 ### 时序
 
 ```text
@@ -503,15 +505,21 @@ location ^~ /_qq/approval {
 
 每轮跑完，或 agent 挂起在「等你回答 / 等你授权」，推一条消息到指定出口。出口默认**公网 Gotify 网关**。插件不持 Bot 凭据、不建 WebSocket、不加依赖，只发一个 HTTP POST。任何能上网的设备（笔记本、服务器、云主机）装同一份 bundle、填网关地址和 token 就能发。每条消息带**发送设备名**（默认主机名），多台机器共用一个 QQ 也能分清。
 
+**「等待回答」还能更近一步**：如果部署里有 QQ 审批卡片那条 relay，单题单选（带选项）的提问会推成一张 QQ 卡片，每个选项一个按钮；点一下按钮就把选中项作为答案回填给 agent，不用再打开网页。多题、多选、自定义答案、计划确认仍走原来的文本通知 + 网页卡片。
+
 ### 接线
 
 ```
-session/event  →  记录这一轮的结束原因 + 最后一条 assistant 文本
-tool/call      →  ask_user_question / exit_plan_mode = 挂起等人
-approval/asked →  挂起等授权
-agent/status   →  running → idle 的边沿 = 整个任务结束
-                ↓
-       标题（设备 · 目录 · 会话名 · 状态）→ 回复超长时调宿主模型压一句\n        → POST {gotifyUrl}/message → relay → QQ
+session/event         →  记录这一轮的结束原因 + 最后一条 assistant 文本
+tool/call             →  exit_plan_mode = 挂起等人（提示词确认）
+user-questions/request →  ask_user_question：单题单选 + 有 relay = 发带选项按钮的 QQ 卡片
+                         其它形状 / 无 relay = 仍走 tool/call 的文本通知
+approval/asked        →  挂起等授权
+agent/status          →  running → idle 的边沿 = 整个任务结束
+                       ↓
+       标题（设备 · 目录 · 会话名 · 状态）→ 回复超长时调宿主模型压一句
+       → POST {gotifyUrl}/message → relay → QQ
+       （提问卡片则 POST {relayUrl}（带 choices）→ relay 发卡 → 按钮点击 → 长轮询取回）
 ```
 
 ### 事件来源：只读会话日志
@@ -519,7 +527,8 @@ agent/status   →  running → idle 的边沿 = 整个任务结束
 | 通知类型 | 日志信号 | 去抖 |
 |---|---|---|
 | 会话完成/出错/中止/阻塞 | `turn/end` 的 `reason.kind` | 无 |
-| 等待你回答 | `tool/call`，`name` 为 `ask_user_question` / `exit_plan_mode` | `questionDelayMs`（默认 2500），`tool/result` 到达取消 |
+| 等待你回答（文本） | `tool/call`，`name` 为 `ask_user_question` / `exit_plan_mode`，且该提问没有发成卡片 | `questionDelayMs`（默认 2500），`tool/result` 到达取消 |
+| 等待你回答（按钮卡片） | `user-questions/request`，单题 + 单选 + 有选项 + 有 relay | 同一个 `questionDelayMs`；界面先答则不出卡 |
 | 需要授权 | `approval/asked` | `approvalDelayMs`（默认 3000），`approval/decided` 到达取消 |
 
 在去抖窗口内界面答了，或策略自动裁决了，就不打扰。
@@ -543,7 +552,14 @@ agent/status   →  running → idle 的边沿 = 整个任务结束
 | `notifyOnReasons` | — | `[completed, error, aborted]` | 通知的结束原因：`completed` / `error` / `aborted` / `blocked` |
 | `notifyOnApproval` | — | `true` | 等审批决定时通知 |
 | `notifyOnQuestion` | — | `true` | 等用户回答时通知 |
-| `questionDelayMs` | — | `2500` | 提问通知去抖窗口 |
+| `questionDelayMs` | — | `2500` | 提问通知去抖窗口（文本推送和按钮卡共用） |
+| `questionCard` | — | `true` | 单题单选的提问推成带选项按钮的 QQ 卡片；没有 relay 时自动回退文本通知 |
+| `questionCardRelayUrl` | — | `''` | 提问卡片 relay 地址（以 `/approval` 结尾）；留空继承 QQ 审批卡片行的 `relayUrl` |
+| `questionCardKey` | — | `''` | 提问卡片共享密钥；**只写密钥**，留空继承审批卡片行的 `sharedKey` |
+| `questionCardMaxOptions` | — | `6` | 选项数超过它就不发卡（最多 9，正好三行 QQ 键盘） |
+| `questionCardPollWaitSeconds` | — | `25` | 等按钮点击的长轮询窗口 |
+| `questionCardTimeoutMs` | — | `10000` | 提问卡片单次 relay 请求超时 |
+| `questionCardReceipt` | — | `''` | 点击后的被动回执文案，支持 `{label}`；留空 = 静默 |
 | `approvalDelayMs` | — | `3000` | 审批通知去抖窗口 |
 | `includeSubagents` | — | `false` | 子会话（subagent）也通知？ |
 | `summaryChars` | — | `120` | `{reply}` 纯文本化后的预算，也是触发模型摘要的阈值 |
@@ -702,6 +718,31 @@ agent/status   →  running → idle 的边沿 = 整个任务结束
 ```
 
 标题被网关加粗、回复是一行引用、末行只剩四个字可点，整串公网地址不会摊在消息里。
+
+### 提问卡片：选项变成按钮
+
+单题单选的 `ask_user_question` 请求会被镜像成一张 QQ markdown 卡片，键盘里**每个选项一个按钮**（每行最多 3 个，最多 9 个选项）。点一下按钮，relay 把点击存下来，`dsh-notify` 的长轮询取回选项下标，作为 `selected: ["<选项标签>"]` 回填给模型。卡片正文保留完整的问题、补充、带编号的选项和「跳转至会话」链接，按钮上只放截断后的短标签。
+
+触发条件（全部满足才发卡，否则仍按旧路径推文本通知）：
+
+- 整次调用只有**一个问题**；
+- `multi_select` 不是 `true`；
+- 请求没有 `intent`（计划确认 / 审批选择已有自己的界面，不抢）；
+- 选项数在 1..`questionCardMaxOptions` 之间；
+- 请求带 `wait.callId`，且不是带前台倒计时的 timed wait（避免卡片在窗口关闭后还能点）；
+- 能解析出 relay 地址与密钥。
+
+**relay 从哪来**：优先用 `questionCardRelayUrl` + `questionCardKey`；留空时继承 `dsh-approval-qq` 行通过 `utilsApprovalRelay` 服务发布的实时 `relayUrl` / `sharedKey`。所以本机已经配好 QQ 审批卡片时，`dsh-notify` 不用再抄一遍密钥。
+
+**竞速与回退**：
+
+- 进入 answerer 后立刻调用下游（网页卡片照常出现），等 `questionDelayMs`。窗口内网页先答 → 不发卡。
+- 发卡失败（relay 不通、鉴权失败、平台拒绝）→ 立即改发原来的文本通知。
+- 网页先答 / turn 中断 / relay 关单 → 卡片被 settle 为 `ignored`，静默关闭。
+- 点击后 `settle` 用 `outcome: "answered"`；配了 `questionCardReceipt` 才会被动回执一条，例如 `✅ 已回答：{label}`。
+
+已知取舍：卡片点击后，网页端那张同一问题的提问卡不会自动消失（它仍等你在浏览器里回答）；再点一次或刷新页面即可清掉，host 侧已经按卡片答案继续了。
+
 ### 出口（Gotify 网关）
 
 网关收 `POST {gotifyUrl}/message`，body `{title, message, priority}`，鉴权 `X-Gotify-Key`。正文按「首行当标题、其余当正文」拆，relay 再拼回「标题 + 换行 + 正文」。

@@ -31,6 +31,12 @@ import { randomBytes } from 'node:crypto';
 import z from '@deepseek-ai/schemastery';
 import { needsTranslation, translateToChinese } from './translate.js';
 export const name = 'dsh-approval-qq';
+/**
+ * Service name other dsh-utils components read to reuse this row's relay
+ * coordinates. `dsh-notify` falls back to it for question cards, so the
+ * write-only shared key is configured once.
+ */
+export const RELAY_SERVICE = 'utilsApprovalRelay';
 /** Settings-page schema. Every key is volatile: reads are live on each request. */
 export const Config = z.object({
     enabled: z.boolean().default(false).description('Mirror approvals to QQ. Off means the waterfall is untouched.').volatile(),
@@ -565,5 +571,26 @@ export function apply(ctx, config = {}) {
         + 'device=' + initial.deviceLabel + ', sendDelay=' + initial.sendDelayMs + 'ms, dryRun=' + initial.dryRun + ')');
     const dispose = ctx.on('approval/request', answerer, { prepend: true });
     ctx.effect(() => dispose);
+    // Share the relay coordinates with sibling components (dsh-notify's question
+    // card). The key stays in-process; it is never sent to a browser. A missing
+    // provide API or a competing provider just means the sibling keeps its own
+    // explicit configuration.
+    const provide = ctx.provide;
+    if (typeof provide === 'function') {
+        ctx.effect(() => {
+            try {
+                return provide.call(ctx, RELAY_SERVICE, {
+                    relayInfo: () => {
+                        const cfg = read();
+                        return { relayUrl: cfg.relayUrl, sharedKey: cfg.sharedKey };
+                    },
+                });
+            }
+            catch (error) {
+                log.warn('dsh-approval-qq: cannot provide ' + RELAY_SERVICE + ': ' + String(error?.message ?? error));
+                return () => { };
+            }
+        });
+    }
 }
 //# sourceMappingURL=index.js.map

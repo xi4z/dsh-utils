@@ -56,6 +56,13 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import z from '@deepseek-ai/schemastery'
 import { needsSummary, summarizeReply, type LlmRuntime, type ModelRoute } from './summarize.js'
+import {
+  createQuestionCardAnswerer,
+  createQuestionRelayClient,
+  type QuestionCardConfig,
+  type QuestionCardPlan,
+  type QuestionRelayClient,
+} from './question-card.js'
 
 export const name = 'dsh-notify'
 
@@ -100,6 +107,14 @@ const DEFAULTS = {
   /** 提问/审批先等这么久；期间若拿到结果（人已在 UI 回答/策略已自动裁决）就取消推送。 */
   questionDelayMs: 2500,
   approvalDelayMs: 3000,
+  /** 单题单选的提问默认推成可点按钮的 QQ 卡片（需要 relay；不可用时回退文本）。 */
+  questionCard: true,
+  questionCardRelayUrl: '',
+  questionCardKey: '',
+  questionCardMaxOptions: 6,
+  questionCardPollWaitSeconds: 25,
+  questionCardTimeoutMs: 10000,
+  questionCardReceipt: '',
   includeSubagents: false,
   summaryChars: 120,
   /** 回复超预算时让宿主模型压成一句；失败回退纯截断。 */
@@ -156,6 +171,13 @@ export const Config = z.object({
   notifyOnApproval: z.boolean().default(DEFAULTS.notifyOnApproval).description('Notify when an approval decision is pending.').volatile(),
   notifyOnQuestion: z.boolean().default(DEFAULTS.notifyOnQuestion).description('Notify when a question is waiting for you.').volatile(),
   questionDelayMs: z.natural().default(DEFAULTS.questionDelayMs).description('Question debounce; an answer inside it suppresses the push.').volatile(),
+  questionCard: z.boolean().default(DEFAULTS.questionCard).description('Mirror a single-select question as a QQ card with one button per option; needs the QQ relay (inherited from approval-qq, or set below).').volatile(),
+  questionCardRelayUrl: z.string().default(DEFAULTS.questionCardRelayUrl).description('Question-card relay URL ending in /approval; empty = inherit approval-qq.').volatile(),
+  questionCardKey: z.transform(z.string(), (value: string) => value.trim() === '' ? undefined : value).role('secret').description('Question-card relay key (same as approval-qq sharedKey); write-only, empty = inherit approval-qq.').volatile(),
+  questionCardMaxOptions: z.natural().min(1).max(9).default(DEFAULTS.questionCardMaxOptions).description('Largest option list still carded; 9 fits three QQ keyboard rows.').volatile(),
+  questionCardPollWaitSeconds: z.natural().min(1).max(30).default(DEFAULTS.questionCardPollWaitSeconds).description('Long-poll window while waiting for a button click.').volatile(),
+  questionCardTimeoutMs: z.natural().min(500).default(DEFAULTS.questionCardTimeoutMs).description('Single relay HTTP timeout for the question card.').volatile(),
+  questionCardReceipt: z.string().default(DEFAULTS.questionCardReceipt).description('Passive reply after a click; {label} expands to the chosen option. Empty = silent.').volatile(),
   approvalDelayMs: z.natural().default(DEFAULTS.approvalDelayMs).description('Approval debounce; an automatic decision inside it suppresses the push.').volatile(),
   includeSubagents: z.boolean().default(DEFAULTS.includeSubagents).description('Also notify sessions whose header.origin is subagent.').volatile(),
   summaryChars: z.natural().default(DEFAULTS.summaryChars).description('Plain-text budget for {reply}.').volatile(),
@@ -196,6 +218,13 @@ export interface NotifyConfig {
   readonly notifyOnApproval?: MaybeRef<boolean>
   readonly notifyOnQuestion?: MaybeRef<boolean>
   readonly questionDelayMs?: MaybeRef<number>
+  readonly questionCard?: MaybeRef<boolean>
+  readonly questionCardRelayUrl?: MaybeRef<string>
+  readonly questionCardKey?: MaybeRef<string>
+  readonly questionCardMaxOptions?: MaybeRef<number>
+  readonly questionCardPollWaitSeconds?: MaybeRef<number>
+  readonly questionCardTimeoutMs?: MaybeRef<number>
+  readonly questionCardReceipt?: MaybeRef<string>
   readonly approvalDelayMs?: MaybeRef<number>
   readonly includeSubagents?: MaybeRef<boolean>
   readonly summaryChars?: MaybeRef<number>
@@ -228,6 +257,13 @@ interface Options {
   notifyOnApproval: boolean
   notifyOnQuestion: boolean
   questionDelayMs: number
+  questionCard: boolean
+  questionCardRelayUrl: string
+  questionCardKey: string
+  questionCardMaxOptions: number
+  questionCardPollWaitSeconds: number
+  questionCardTimeoutMs: number
+  questionCardReceipt: string
   approvalDelayMs: number
   includeSubagents: boolean
   summaryChars: number
@@ -475,6 +511,14 @@ export function normalizeOptions(config: NotifyConfig | undefined): Options {
     notifyOnApproval: bool(value<boolean>('notifyOnApproval'), DEFAULTS.notifyOnApproval),
     notifyOnQuestion: bool(value<boolean>('notifyOnQuestion'), DEFAULTS.notifyOnQuestion),
     questionDelayMs: num(value<number>('questionDelayMs'), DEFAULTS.questionDelayMs),
+    questionCard: bool(value<boolean>('questionCard'), DEFAULTS.questionCard),
+    questionCardRelayUrl: str(expandEnv(value<string>('questionCardRelayUrl')), DEFAULTS.questionCardRelayUrl),
+    // Explicit write-only secret: no env interpolation, same rule as gotifyToken.
+    questionCardKey: str(value<string>('questionCardKey'), DEFAULTS.questionCardKey),
+    questionCardMaxOptions: Math.min(9, Math.max(1, num(value<number>('questionCardMaxOptions'), DEFAULTS.questionCardMaxOptions, 1))),
+    questionCardPollWaitSeconds: Math.min(30, Math.max(1, num(value<number>('questionCardPollWaitSeconds'), DEFAULTS.questionCardPollWaitSeconds, 1))),
+    questionCardTimeoutMs: num(value<number>('questionCardTimeoutMs'), DEFAULTS.questionCardTimeoutMs, 500),
+    questionCardReceipt: str(value<string>('questionCardReceipt'), DEFAULTS.questionCardReceipt),
     approvalDelayMs: num(value<number>('approvalDelayMs'), DEFAULTS.approvalDelayMs),
     includeSubagents: bool(value<boolean>('includeSubagents'), DEFAULTS.includeSubagents),
     summaryChars: num(value<number>('summaryChars'), DEFAULTS.summaryChars, 1),
@@ -1299,6 +1343,90 @@ export function apply(ctx: Context, config: NotifyConfig = {}): void {
     }
   }
 
+  /**
+   * Calls the question-card answerer claimed. The card itself is the
+   * notification, so the `tool/call` text push for these calls is skipped; the
+   * claim is released when the call settles.
+   */
+  const carding = new Set<string>()
+  const claimCard = (callId: string): void => {
+    if (carding.size >= MAX_TRACKED_SESSIONS * 4) carding.clear()
+    carding.add(callId)
+    // The answerer can start after the tool/call listener already armed the
+    // debounce timer; cancel it so the same question is not pushed twice.
+    cancel(`q:${callId}`)
+  }
+
+  /**
+   * Relay credentials for the question card: explicit fields win, otherwise the
+   * approval-qq row's live relay config is inherited (it owns the same relay
+   * and the write-only shared key, so users do not repeat the secret).
+   */
+  const questionRelayInfo = (cfg: QuestionCardConfig): { relayUrl: string; key: string } | undefined => {
+    if (cfg.questionCardRelayUrl !== '' && cfg.questionCardKey !== '') {
+      return { relayUrl: cfg.questionCardRelayUrl, key: cfg.questionCardKey }
+    }
+    const get = (ctx as unknown as { get?: (name: string) => unknown }).get
+    try {
+      const service = get?.call(ctx, 'utilsApprovalRelay') as {
+        relayInfo?: () => { relayUrl?: unknown; sharedKey?: unknown }
+      } | undefined
+      const info = service?.relayInfo?.()
+      const relayUrl = typeof info?.relayUrl === 'string' ? info.relayUrl.trim() : ''
+      const key = typeof info?.sharedKey === 'string' ? info.sharedKey.trim() : ''
+      if (relayUrl !== '' && key !== '') return { relayUrl, key }
+    } catch {
+      // A missing or older approval-qq row simply means no card.
+    }
+    return undefined
+  }
+
+  const questionRelay = (cfg: QuestionCardConfig): QuestionRelayClient | undefined => {
+    const info = questionRelayInfo(cfg)
+    if (!info) return undefined
+    return createQuestionRelayClient({ baseUrl: info.relayUrl, key: info.key, timeoutMs: cfg.questionCardTimeoutMs })
+  }
+
+  /** Text notification used when the card cannot be delivered. */
+  const notifyQuestionText = (plan: QuestionCardPlan, cfg: Options): void => {
+    const payload = renderQuestionMessage({
+      sessionId: plan.sessionId,
+      cwd: plan.cwd,
+      question: plan.question,
+      detail: plan.detail,
+      options: plan.options.map((option) => option.label).join(' / '),
+      sessionUrl: remoteSessionUrl(ctx, plan.sessionId),
+      sessionName: turns.get(plan.sessionId)?.sessionName ?? '',
+      markdown: isMarkdownOutlet(cfg.transport),
+      device: cfg.deviceLabel,
+      host: cfg.deviceName,
+    })
+    trace('wait/question-fallback', { sessionId: plan.sessionId, callId: plan.callId })
+    void deliver(ctx as unknown as DeliveryContext, cfg, payload, trace).catch((error) => {
+      trace('question/notify-error', { sessionId: plan.sessionId, error: errorMessage(error) })
+    })
+  }
+
+  const questionAnswerer = createQuestionCardAnswerer({
+    config: () => read(),
+    relay: questionRelay,
+    sessionUrl: (sessionId) => remoteSessionUrl(ctx, sessionId),
+    onClaim: claimCard,
+    onFallback: (plan) => notifyQuestionText(plan, read()),
+    log: logger,
+  })
+  // The question event is typed by the host's user-questions package, which this
+  // component does not depend on for types; the structural request/answer shapes
+  // live in question-card.ts instead.
+  const eventOn = (ctx as unknown as {
+    on(
+      event: string,
+      handler: (request: unknown, next: () => Promise<unknown>) => Promise<unknown>,
+      options?: { prepend?: boolean },
+    ): () => void
+  }).on
+  const disposeQuestions = eventOn.call(ctx, 'user-questions/request', questionAnswerer as never, { prepend: true })
+
   /** Host model runtime used to condense an over-budget reply. */
   const llmService = (): LlmRuntime | undefined => {
     const get = (ctx as unknown as { get?: (name: string) => unknown }).get
@@ -1417,6 +1545,9 @@ export function apply(ctx: Context, config: NotifyConfig = {}): void {
         const callId = String(data.callId ?? '')
         if (!callId) break
         if (data.name === ASK_USER_TOOL) {
+          // The card answerer already claimed this call: it carries the
+          // notification and the buttons, so no separate text push.
+          if (carding.has(callId)) break
           trace('wait/question', { sessionId: id, callId })
           schedule(`q:${callId}`, cfg.questionDelayMs, () => {
             const questions = parseQuestions(data.arguments)
@@ -1454,6 +1585,7 @@ export function apply(ctx: Context, config: NotifyConfig = {}): void {
         if (callId) {
           cancel(`q:${callId}`)
           cancel(`p:${callId}`)
+          carding.delete(callId)
         }
         break
       }
@@ -1532,8 +1664,10 @@ export function apply(ctx: Context, config: NotifyConfig = {}): void {
     if (typeof disposeSession === 'function') disposeSession()
     if (typeof disposeStatus === 'function') disposeStatus()
     if (typeof disposeAgent === 'function') disposeAgent()
+    if (typeof disposeQuestions === 'function') disposeQuestions()
     for (const timer of pending.values()) clearTimeout(timer)
     pending.clear()
     turns.clear()
+    carding.clear()
   })
 }

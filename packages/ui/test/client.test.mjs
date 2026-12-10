@@ -233,6 +233,12 @@ const NOTIFY_VALUE = {
   notifyOnApproval: true,
   notifyOnQuestion: true,
   questionDelayMs: 2500,
+  questionCard: true,
+  questionCardRelayUrl: '',
+  questionCardMaxOptions: 6,
+  questionCardPollWaitSeconds: 25,
+  questionCardTimeoutMs: 10000,
+  questionCardReceipt: '',
   approvalDelayMs: 3000,
   includeSubagents: false,
   summaryChars: 120,
@@ -778,6 +784,23 @@ test('notify page: the dry-run switch and the text fields save as typed', async 
   assert.deepEqual(notifyForm.calls[0].ops, [
     { op: 'set', path: ['dryRun'], value: false },
     { op: 'set', path: ['gotifyUrl'], value: 'https://notify.example.org' },
+  ])
+})
+
+test('notify page: the question-card switch and relay URL save as typed', async () => {
+  const { registrations, notifyForm } = await mountClient()
+  const page = registrations.find(({ options }) => options.key === '@xi4z/dsh-utils#dsh-notify').component
+
+  let tree = render(createElement(page, {}))
+  checkbox(tree, '提问发成带选项按钮的 QQ 卡片').props.onChange({ target: { checked: false } })
+  tree = render(createElement(page, {}))
+  fieldControl(tree, '提问卡片 relay 地址').props.onChange({ target: { value: 'https://relay.example/approval' } })
+  tree = render(createElement(page, {}))
+  await clickSave(tree)
+
+  assert.deepEqual(notifyForm.calls[0].ops, [
+    { op: 'set', path: ['questionCard'], value: false },
+    { op: 'set', path: ['questionCardRelayUrl'], value: 'https://relay.example/approval' },
   ])
 })
 
