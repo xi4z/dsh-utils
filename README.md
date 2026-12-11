@@ -274,6 +274,7 @@ node -p "require('/root/.dsh/profiles/web/node_modules/@xi4z/dsh-utils-remote/pa
 | `preset_self_list` | 列出当前预设（含 `skills/`）在缓冲区里的文件 |
 | `preset_self_read` | 读一个文件 |
 | `preset_self_write` | 写/新建一个文件（草稿） |
+| `preset_self_skill_add` | 在当前预设的 `skills/` 下新建一个预设独占技能（草稿） |
 | `preset_self_delete` | 删一个文件（草稿，只允许文件） |
 | `preset_self_sync` | `status` / `pull` / `publish`；`publish` 只提交当前预设并推送 |
 

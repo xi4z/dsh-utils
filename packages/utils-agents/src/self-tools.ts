@@ -9,6 +9,8 @@
  *
  * Scope: the preset the current session was composed from
  * (`session.header.agentPreset`), its Markdown files and its `skills/` tree.
+ * New skills are created only under that preset's `skills/`, so they stay
+ * preset-exclusive instead of leaking into the global skill catalog.
  * Paths are resolved inside that directory; symlinks and `..` are refused.
  *
  * @module dsh-utils/utils-agents/self-tools
@@ -269,6 +271,51 @@ function writeTool(ctx: Context, deps: SelfToolDeps) {
   })
 }
 
+/** Build one tool that adds a preset-exclusive skill. */
+function skillAddTool(ctx: Context, deps: SelfToolDeps) {
+  return defineTool({
+    name: 'preset_self_skill_add',
+    description: "Create a new preset-exclusive skill under this preset's skills/ directory in the self-edit buffer. The skill is a draft until preset_self_sync publishes it.",
+    parameters: {
+      name: { type: 'string', required: true, description: 'Skill directory name: letters, digits, dot, dash or underscore; no slashes.' },
+      description: { type: 'string', required: true, description: 'One-line description for the SKILL.md frontmatter.' },
+      content: { type: 'string', description: 'Markdown body after the frontmatter; omit for a stub.' },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          path: { type: 'string', required: true, description: 'Created file, relative to the preset root.' },
+          name: { type: 'string', required: true, description: 'Skill directory name.' },
+          bytes: { type: 'integer', required: true, description: 'UTF-8 byte length written.' },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: 'created ' + (value as { path: string }).path + '（未发布）' }],
+    },
+    async execute(args, exec) {
+      const { root } = await presetRootFor(ctx, deps, exec.agent)
+      const name = String(args.name ?? '').trim()
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(name)) throw new AgentsError('技能目录名不合法：' + name, 400)
+      const description = String(args.description ?? '').replace(/\s+/gu, ' ').trim()
+      if (description === '') throw new AgentsError('缺少技能描述', 400)
+      if (description.length > 200) throw new AgentsError('技能描述太长（上限 200 字符）', 400)
+      const skillsRoot = await resolveInside(root, 'skills')
+      await mkdir(skillsRoot, { recursive: true })
+      const directory = await resolveInside(root, 'skills/' + name)
+      if (await exists(directory)) throw new AgentsError('技能已存在：' + name, 409)
+      const body = typeof args.content === 'string' ? args.content.trim() : ''
+      const frontmatter = '---\nname: ' + name + '\ndescription: ' + JSON.stringify(description) + '\n---\n'
+      const text = body === '' ? frontmatter + '\n# ' + name + '\n' : frontmatter + '\n' + body + '\n'
+      const content = Buffer.from(text, 'utf8')
+      if (content.length > MAX_TOOL_BYTES) throw new AgentsError('技能内容超过 ' + MAX_TOOL_BYTES + ' 字节，拒绝写入', 409)
+      await mkdir(directory, { recursive: true })
+      await writeAtomic(join(directory, 'SKILL.md'), content, 0o644)
+      return { path: 'skills/' + name + '/SKILL.md', name, bytes: content.length }
+    },
+  })
+}
+
 /** Build one tool that deletes a preset file. */
 function deleteTool(ctx: Context, deps: SelfToolDeps) {
   return defineTool({
@@ -408,7 +455,7 @@ function renderSync(value: { action: string; preset: string; dirty: string[]; ah
  * `preset_self_sync({ action: 'pull' })`.
  */
 export function registerSelfTools(ctx: Context, deps: SelfToolDeps): void {
-  const tools = [listTool(ctx, deps), readTool(ctx, deps), writeTool(ctx, deps), deleteTool(ctx, deps), syncTool(ctx, deps)]
+  const tools = [listTool(ctx, deps), readTool(ctx, deps), writeTool(ctx, deps), skillAddTool(ctx, deps), deleteTool(ctx, deps), syncTool(ctx, deps)]
   for (const tool of tools) {
     ctx.effect(() => ctx.tools.register(tool, {
       when: async (context) => {

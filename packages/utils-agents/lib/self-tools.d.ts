@@ -9,6 +9,8 @@
  *
  * Scope: the preset the current session was composed from
  * (`session.header.agentPreset`), its Markdown files and its `skills/` tree.
+ * New skills are created only under that preset's `skills/`, so they stay
+ * preset-exclusive instead of leaking into the global skill catalog.
  * Paths are resolved inside that directory; symlinks and `..` are refused.
  *
  * @module dsh-utils/utils-agents/self-tools

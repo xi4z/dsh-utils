@@ -187,7 +187,7 @@ test('self tools are scoped to the session preset and refuse path escapes', asyn
   await materializePreset(ctx, options, 'demo')
   registerSelfTools(ctx, { options: () => options, refresh: async () => {} })
   const names = ctx.registeredTools.map((tool) => tool.name).sort()
-  assert.deepEqual(names, ['preset_self_delete', 'preset_self_list', 'preset_self_read', 'preset_self_sync', 'preset_self_write'])
+  assert.deepEqual(names, ['preset_self_delete', 'preset_self_list', 'preset_self_read', 'preset_self_skill_add', 'preset_self_sync', 'preset_self_write'])
   const byName = (name) => ctx.registeredTools.find((tool) => tool.name === name)
   const exec = { agent: { session: { header: { agentPreset: 'demo' } } }, signal: new AbortController().signal }
 
@@ -200,13 +200,22 @@ test('self tools are scoped to the session preset and refuse path escapes', asyn
   const listed = await byName('preset_self_list').execute({ depth: 2 }, exec)
   assert.equal(listed.entries.some((entry) => entry.path === 'notes.md'), true)
 
+  const added = await byName('preset_self_skill_add').execute({ name: 'gamma', description: 'Gamma skill', content: '# gamma\n' }, exec)
+  assert.equal(added.path, 'skills/gamma/SKILL.md')
+  const skillText = (await byName('preset_self_read').execute({ path: 'skills/gamma/SKILL.md' }, exec)).content
+  assert.match(skillText, /^---\nname: gamma\n/)
+  assert.match(skillText, /# gamma/)
+  await assert.rejects(() => byName('preset_self_skill_add').execute({ name: 'gamma', description: 'again' }, exec), /已存在/)
+  await assert.rejects(() => byName('preset_self_skill_add').execute({ name: '../escape', description: 'x' }, exec), /不合法/)
+
   const status = await byName('preset_self_sync').execute({ action: 'status' }, exec)
-  assert.equal(status.dirty.length, 1)
+  assert.equal(status.dirty.length, 2)
   assert.equal(status.ready, false)
 
   const published = await byName('preset_self_sync').execute({ action: 'publish' }, exec)
   assert.equal(published.pushed, true, published.message)
   assert.equal(await readFile(join(servedPresetDir('demo'), 'notes.md'), 'utf8'), '# notes\n')
+  assert.match(await readFile(join(servedPresetDir('demo'), 'skills', 'gamma', 'SKILL.md'), 'utf8'), /# gamma/)
 
   await byName('preset_self_delete').execute({ path: 'notes.md' }, exec)
   await assert.rejects(() => byName('preset_self_delete').execute({ path: 'skills' }, exec), /目录/)
