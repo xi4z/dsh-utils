@@ -25,6 +25,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import {
   canonicalRepoUrl,
   cloneUrlFor,
+  gitIdentityEnv,
   runGit,
   validateBranch,
   validateRepoUrl,
@@ -117,15 +118,15 @@ export interface PresetChanges {
 }
 
 /** Run one git command in a checkout and normalize the result. */
-async function git(dir: string | undefined, args: string[], keyFile?: string): Promise<GitResult> {
-  const result = await runGit(dir === undefined ? args : ['-C', dir, ...args], undefined, keyFile)
+async function git(dir: string | undefined, args: string[], keyFile?: string, extraEnv?: NodeJS.ProcessEnv): Promise<GitResult> {
+  const result = await runGit(dir === undefined ? args : ['-C', dir, ...args], undefined, keyFile, extraEnv)
   const stderr = result.spawnError !== undefined && result.stderr.trim() === '' ? result.spawnError : result.stderr
   return { code: result.code ?? 1, stdout: result.stdout, stderr }
 }
 
 /** Run one git command, turning a non-zero exit into an AgentsError. */
-async function gitOrThrow(dir: string | undefined, args: string[], keyFile: string | undefined, label: string): Promise<GitResult> {
-  const result = await git(dir, args, keyFile)
+async function gitOrThrow(dir: string | undefined, args: string[], keyFile: string | undefined, label: string, extraEnv?: NodeJS.ProcessEnv): Promise<GitResult> {
+  const result = await git(dir, args, keyFile, extraEnv)
   if (result.code !== 0) {
     const detail = result.stderr.trim() !== '' ? result.stderr.trim() : result.stdout.trim()
     throw new AgentsError(label + '：' + detail, 409)
@@ -365,7 +366,8 @@ export async function publishPreset(ctx: Context, options: Options, id: string, 
   if (staged.code === 0) {
     return { changed: false, pushed: false, commit: null, message: '没有要发布的改动' }
   }
-  await gitOrThrow(path, ['commit', '-m', message, '--', presetPath], keyFile, '提交预设改动失败')
+  const identity = await gitIdentityEnv(path, keyFile)
+  await gitOrThrow(path, ['commit', '-m', message, '--', presetPath], keyFile, '提交预设改动失败', identity)
   const commit = (await gitOrThrow(path, ['rev-parse', 'HEAD'], keyFile, '读取提交失败')).stdout.trim()
   const pushed = await git(path, ['push', 'origin', 'HEAD:' + state.branch], keyFile)
   if (pushed.code !== 0) {

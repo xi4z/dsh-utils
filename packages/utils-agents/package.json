@@ -1,6 +1,6 @@
 {
   "name": "@xi4z/dsh-utils-utils-agents",
-  "version": "3.1.1",
+  "version": "3.1.2",
   "description": "dsh-utils component: the utils-agents panel that manages presets, skills, skill repositories and AGENTS.md; it also owns nested SKILL.md discovery, the model-facing skill visibility switches, and the self-edit buffer tools that let a model change its own preset and skills (published through git).",
   "license": "MIT",
   "author": "xi4z",
