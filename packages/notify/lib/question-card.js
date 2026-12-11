@@ -2,10 +2,10 @@
  * QQ question cards for `dsh-notify`.
  *
  * A pending `ask_user_question` request normally reaches the user as a text
- * notification. When the deployment runs the QQ approval relay
- * (`@xi4z/dsh-utils-approval-qq` publishes `utilsApprovalRelay`, or the notify
- * row sets its own relay URL/key), the same request can instead be mirrored as
- * a QQ markdown card whose inline keyboard has one button per option. A click
+ * notification. When the row has the QQ relay configured (`relayUrl` plus the
+ * write-only `sharedKey`, the same pair the approval card uses), the same
+ * request can instead be mirrored as a QQ markdown card whose inline keyboard
+ * has one button per option. A click
  * arrives through the relay's long-poll and is returned as the structured
  * answer batch, so the model continues without the user opening the GUI.
  *
@@ -234,7 +234,7 @@ export function createQuestionCardAnswerer(deps) {
                     if (signal.aborted)
                         return { kind: 'none' };
                     try {
-                        const state = await relay.wait(askId, cfg.questionCardPollWaitSeconds, signal);
+                        const state = await relay.wait(askId, cfg.cardPollWaitSeconds, signal);
                         if (state.state === 'clicked') {
                             const index = Number(state.choice);
                             if (!Number.isInteger(index) || index < 0 || index >= plan.options.length)

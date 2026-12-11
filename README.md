@@ -1,27 +1,26 @@
 # @xi4z/dsh-utils
 
-DeepSeek Harness 的工具 bundle。根包 `@xi4z/dsh-utils` 只做拼装：`cordis.patch.yml` 声明七个挂载行，`locale/{en,zh}.json` 提供 bundle 展示名，`icon.svg` 是图标；组件代码都在独立发布的包里，根包用同版本精确依赖把它们装起来。挂载行 id 同时是 settings 命名空间，插件页按 `@xi4z/dsh-utils#<行 id>` 定位该行的配置页。
+DeepSeek Harness 的工具 bundle。根包 `@xi4z/dsh-utils` 只做拼装：`cordis.patch.yml` 声明六个挂载行，`locale/{en,zh}.json` 提供 bundle 展示名，`icon.svg` 是图标；组件代码都在独立发布的包里，根包用同版本精确依赖把它们装起来。挂载行 id 同时是 settings 命名空间，插件页按 `@xi4z/dsh-utils#<行 id>` 定位该行的配置页。
 
 | 组件 | 行 id | 包 | 作用 |
 |---|---|---|---|
 | utils-agents | `utils-agents` | `@xi4z/dsh-utils-utils-agents` | 技能与预设的宿主：嵌套 `SKILL.md` 发现、模型可见性开关，以及按预设管理 skills、技能仓库与 AGENTS.md |
 | 无人值守审批门控 | `dsh-approval-policy` | `@xi4z/dsh-utils-approval-policy` | 给审批请求设应答窗口，超时 fail-closed；对外发布窗口读数 |
-| QQ 审批卡片 | `dsh-approval-qq` | `@xi4z/dsh-utils-approval-qq` | 把待审批请求推成 QQ 卡片（markdown + 允许／拒绝按钮），按钮点击回填审批结论 |
-| 会话通知 | `dsh-notify` | `@xi4z/dsh-utils-notify` | 会话结束 / 等授权 / 等回答时经 Gotify 网关推送 markdown 排版的固定正文（加粗字段、行内代码、回复引用块）与「跳转至会话」文字超链接；单题单选的「等待回答」可推成带选项按钮的 QQ 卡片，点一下直接作答 |
+| 会话通知与 QQ 卡片 | `dsh-notify` | `@xi4z/dsh-utils-notify` | 会话结束 / 等授权 / 等回答时经 Gotify 网关推送 markdown 排版的固定正文（加粗字段、行内代码、回复引用块）与「跳转至会话」文字超链接；同一行还负责 QQ 审批卡片（允许／拒绝按钮，点击回填审批结论）和单题单选的提问卡片（每个选项一个按钮，点一下直接作答），两张卡片共用一套 relay |
 | 反向代理入口 | `dsh-remote` | `@xi4z/dsh-utils-remote` | 本机回环反代：Host/Origin 改写后转发给 DSH Web，供自备隧道发布界面；desktop profile 保持原版桌面 UI 并由宿主自举首次鉴权 |
 | 浏览器界面 | `utils-ui` | `@xi4z/dsh-utils-ui` | 各宿主行的配置页 + 右侧栏 utils-agents 面板；宿主侧只有空 `apply()` |
 | 上游流失败重试 | `dsh-retry` | `@xi4z/dsh-utils-retry` | 模型流以配置的上游错误（默认 `upstream SSE stream`）结束时，在同一个 agent step 内按有界指数退避自动重试 |
 
 ## 安装
 
-装一次 bundle 即可；七个组件由 pnpm 作为根包的精确版本依赖从 registry 装上。
+装一次 bundle 即可；六个组件由 pnpm 作为根包的精确版本依赖从 registry 装上。
 
 | 想要的 | `target` |
 |---|---|
 | 最近一次发布 | `@xi4z/dsh-utils` |
 | `main` 最新提交 | `https://github.com/xi4z/dsh-utils`（组件包仍需 registry 上有同版本） |
-| 离线 | 八个 tarball（见下） |
-| 改代码、即时生效 | 目录 `link:`，profile 里同时 link 七个组件 |
+| 离线 | 七个 tarball（见下） |
+| 改代码、即时生效 | 目录 `link:`，profile 里同时 link 六个组件 |
 
 ```
 plugin_manager action=install_bundle target=@xi4z/dsh-utils
@@ -31,25 +30,24 @@ plugin_manager action=install_bundle target=@xi4z/dsh-utils
 dsh plugin --profile <profile> add @xi4z/dsh-utils
 ```
 
-根包的 `dependencies` 固定到七个 `@xi4z/dsh-utils-*`，版本与 bundle 相同，所以发布版只需要这一个 spec。GitHub 地址装的是 `main` 当前状态、不钉版本；要钉就用 npm 名或 `#<commit>`（组件仍从 registry 取同版本）。
+根包的 `dependencies` 固定到六个 `@xi4z/dsh-utils-*`，版本与 bundle 相同，所以发布版只需要这一个 spec。GitHub 地址装的是 `main` 当前状态、不钉版本；要钉就用 npm 名或 `#<commit>`（组件仍从 registry 取同版本）。
 
-根包 tarball 只含拼装层，组件在各自的包里。离线搬运要把发行列的八个包（七个组件 + bundle）都 pack：
+根包 tarball 只含拼装层，组件在各自的包里。离线搬运要把发行列的七个包（六个组件 + bundle）都 pack：
 
 ```sh
 pnpm install && pnpm build
 pnpm -r --filter "./packages/*" pack --pack-destination dist   # 也会带上 packages/memory、packages/unified-panel，发行列用不到
 pnpm pack --pack-destination dist
-# 目标机器 profile 里七个组件的 tarball 都加 file: 依赖，再装 bundle
+# 目标机器 profile 里六个组件的 tarball 都加 file: 依赖，再装 bundle
 ```
 
-本地开发装目录（`link:`，不复制文件，改完 `pnpm build` 重启宿主）。组件是精确版本依赖，profile 要把七个组件也 link 进来，pnpm 才会用本地目录而不是去 registry 解析：
+本地开发装目录（`link:`，不复制文件，改完 `pnpm build` 重启宿主）。组件是精确版本依赖，profile 要把六个组件也 link 进来，pnpm 才会用本地目录而不是去 registry 解析：
 
 ```json
 {
   "dependencies": {
     "@xi4z/dsh-utils": "link:/abs/path/dsh-utils",
     "@xi4z/dsh-utils-approval-policy": "link:/abs/path/dsh-utils/packages/approval-policy",
-    "@xi4z/dsh-utils-approval-qq": "link:/abs/path/dsh-utils/packages/approval-qq",
     "@xi4z/dsh-utils-notify": "link:/abs/path/dsh-utils/packages/notify",
     "@xi4z/dsh-utils-remote": "link:/abs/path/dsh-utils/packages/remote",
     "@xi4z/dsh-utils-retry": "link:/abs/path/dsh-utils/packages/retry",
@@ -86,17 +84,17 @@ profile 的 `dsh.profile.bundles` 里是 `@xi4z/dsh-utils`。装后 bundle 的 p
 
 ## 发布
 
-发行列的八个包同版本、按依赖顺序发布：七个组件在前，bundle 在后。`scripts/release.mjs` 先 `npm view` 探一遍，版本已在 registry 上就跳过（重复跑安全、失败可续）；任一包版本与根包不一致会直接报错退出。
+发行列的七个包同版本、按依赖顺序发布：六个组件在前，bundle 在后。`scripts/release.mjs` 先 `npm view` 探一遍，版本已在 registry 上就跳过（重复跑安全、失败可续）；任一包版本与根包不一致会直接报错退出。
 
 推 GitHub 与发 npm 合成一次操作——打 tag 触发 [`publish.yml`](.github/workflows/publish.yml)：
 
 ```sh
 git push                                                   # 先推代码
 git tag v$(node -p "require('./package.json').version")     # 打 tag：版本号取根包 version
-git push origin --follow-tags                              # 再推 tag，CI 里 build + 发布发行列的八个包
+git push origin --follow-tags                              # 再推 tag，CI 里 build + 发布发行列的七个包
 ```
 
-tag 必须等于根包 `package.json` 的版本，否则 job 直接失败。CI 里 `pnpm release` 按依赖顺序发八个包，带 `--provenance`。
+tag 必须等于根包 `package.json` 的版本，否则 job 直接失败。CI 里 `pnpm release` 按依赖顺序发七个包，带 `--provenance`。
 
 一次性准备：npm 建一个 Automation token，存成仓库 secret `NPM_TOKEN`。scope 是公开的 `@xi4z`，token 所属账号要能用这个 scope（scope 通常是 npm 用户名或已创建的组织）。
 
@@ -108,13 +106,13 @@ pnpm release             # 按顺序发组件与 bundle；已发布版本跳过
 pnpm release --dry-run   # 只看会不会发，不动 registry
 ```
 
-改了任何组件都要把发行列八个 `package.json` 的版本一起提到同一个值，再打 tag（`packages/memory`、`packages/unified-panel` 不在发布链里，但版本号也要跟着一起提）。
+改了任何组件都要把发行列七个 `package.json` 的版本一起提到同一个值，再打 tag（`packages/memory`、`packages/unified-panel` 不在发布链里，但版本号也要跟着一起提）。
 
 ### 升级已安装的 profile
 
-发版只保证 registry 上发行列的八个包同版本；profile 的依赖清单在仓库之外，`release.mjs` 碰不到它，**只 `add` bundle 常常不够**。
+发版只保证 registry 上发行列的七个包同版本；profile 的依赖清单在仓库之外，`release.mjs` 碰不到它，**只 `add` bundle 常常不够**。
 
-原因：bundle 精确依赖七个组件。如果 profile 里还留着早期的显式组件依赖（`"@xi4z/dsh-utils-remote": "0.18.2"` 这种），pnpm 不会用传递依赖覆盖你写死的版本，于是顶层留旧份、bundle 内部装新份；bundle patch 里的行是裸包名，运行时从 profile 根解析，命中的永远是**旧的那份**。
+原因：bundle 精确依赖六个组件。如果 profile 里还留着早期的显式组件依赖（`"@xi4z/dsh-utils-remote": "0.18.2"` 这种），pnpm 不会用传递依赖覆盖你写死的版本，于是顶层留旧份、bundle 内部装新份；bundle patch 里的行是裸包名，运行时从 profile 根解析，命中的永远是**旧的那份**。
 
 ```sh
 # 1. 先看有没有两份
@@ -390,8 +388,8 @@ DSH 的预设除了目录版，还可能来自 Cordis 声明（随包内置的 `
 | `extraAgentsFiles` | `[]` | 全局视图额外暴露的 AGENTS.md 类绝对路径 |
 | `scanNestedAgents` | `false` | 全局视图递归寻找嵌套 AGENTS.md |
 | `nestedDepth` | `3` | 全局视图递归深度 |
-| `defaultRepoUrl` | `https://github.com/xi4z/Agents` | 新预设的默认仓库地址 |
-| `defaultBranch` | `Agent` | 新预设的默认分支 |
+| `defaultRepoUrl` | `''` | 新预设的默认仓库地址；留空 = 不预置，发布物里不写死某个人的仓库 |
+| `defaultBranch` | `main` | 新预设的默认分支 |
 | `updateCheck` | `true` | 后台定时检查发布版本 |
 | `updateCheckIntervalHours` | `6` | 两次自动检查之间的小时数（1–168） |
 | `updateRegistry` | `https://registry.npmjs.org` | 查询发布版本用的 registry，可换镜像 |
@@ -414,98 +412,11 @@ DSH 的预设除了目录版，还可能来自 Cordis 声明（随包内置的 `
 
 判定粒度：`sessions` 命中与 `all` 是会话级。`subagent` 看 `session.header.origin`。`scheduled` / `cron` 看最后一条带溯源 user 消息的 `source.kind`。合成注入（`runtime-context`、`skill-catalog`）跳过；默认人插过话就不门控。`interactive` 是机器来源的补集：最后一条溯源消息是 `user` / `user-question-reply` 且不是 subagent 时也门控——即**会话进行中的审批**同样有截止时间；它不覆盖未知溯源（那仍然只有 `all` 覆盖），可与机器来源组合（`[subagent, scheduled, interactive]` ≈ 除 cron 外全覆盖）。审计由宿主 `approval/asked` + `approval/decided` 写会话日志；本组件不写日志、不落盘。
 
-## 组件三：QQ 审批卡片
-
-把 dsh 的 `approval/request` 桥到 QQ：一个待审批请求，除了网页卡片，还会在 QQ 里出现一张带「允许一次／拒绝」按钮的 markdown 卡片。点按钮即回答审批；不点则按无人值守门控的窗口自动拒绝。
-
-边界很清楚：
-
-| 谁 | 负责 |
-|---|---|
-| 本组件（DSH 内） | 是否镜像、卡片文案、与网页竞速、把按钮点击落回 waterfall |
-| relay（`gotify-qq-relay`） | 发卡、收 `INTERACTION_CREATE`、3 秒内 ack、存点击、点击后发被动回执 |
-| 无人值守门控（`approval-policy`） | 唯一期限：`windowSeconds`。本组件通过 `approvalPolicyInfo` 服务读它，不自己设 TTL |
-
-本行还通过 `utilsApprovalRelay` 服务发布实时的 `relayUrl` / `sharedKey`，供 `dsh-notify` 的提问卡片继承，避免同一把只写密钥在设置页填两遍。
-
-### 时序
-
-```text
-审批挂起
-  └─ 本组件 prepend 监听 approval/request
-       ├─ 立刻 next()：网页卡片照常弹，门控窗口开始计时
-       ├─ 防抖 sendDelayMs：期间自动裁决/网页抢答 → 不出卡
-       └─ 出卡（正文含「N 秒内未处理将自动拒绝」）
-            ├─ 网页先答 / 门控到期 → POST settle ignored（静默关闭）
-            └─ 点击 → relay ack(0) → 长轮询取到 clicked
-                 → 调 approvalPolicyInfo.withdraw(request, 结果) 关掉网页那张卡
-                 → 回填 allowed-once / rejected → POST settle（默认静默，不发回执）
-```
-
-门控到期时，本组件看到的是一次**撤回**（abort 原因 `UnattendedApprovalWindowExpired`）：卡片照旧静默关闭（settle `ignored`，原因 `auto-rejected`），但回给宿主的是门控自己的 fail-closed 结果——不会把这次「拒绝」记成 `cancelled`，模型读到的仍是拒绝。反向同理：网页先答时门控会以 `UnattendedApprovalSettledElsewhere` 撤回，本组件把卡片 settle 成 `answered-elsewhere` 并回填对方的结果。
-
-### 配置
-
-| 字段 | 默认 | 含义 |
-|---|---|---|
-| `enabled` | `false` | 总开关；关闭时完全不碰 waterfall |
-| `relayUrl` | `''` | relay 审批基地址，以 `/approval` 结尾，如 `https://notify.xiaz.work/_qq/approval` |
-| `sharedKey` | `''` | relay 侧鉴权：relay 没配 `approval.key` 时复用它的 `gotify.clientToken`，这里填同一把；**只写密钥**，显式填写，不回显、不插值 |
-| `deviceLabel` | 主机名 | 卡片上的设备名 |
-| `sendDelayMs` | `1200` | 发卡防抖；自动裁决落在此窗口内就不打扰 |
-| `pollWaitSeconds` | `25` | 长轮询窗口；点击到恢复通常 <1s |
-| `timeoutMs` | `10000` | 单次 relay HTTP 超时 |
-| `includeSubagents` | `true` | 是否也镜像子代理会话的审批 |
-| `dryRun` | `false` | 只记日志不发卡 |
-| `allowReceipt` / `denyReceipt` | `''` | 点击后的被动回执文案；**默认空 = 不发回调**，点完只 ack，不推消息 |
-| `translateEnglish` | `true` | 英文审批原因（多见于自动审批升级）先经宿主模型翻成中文再出卡 |
-| `translateTimeoutMs` | `4000` | 翻译预算；超时/失败保留英文原文，不阻塞审批 |
-| `translateProvider` / `translateModel` | `''` | 翻译用的模型路由；留空 = 宿主的 `agentDefaultModel` 当前选择 |
-
-没有 TTL 字段：卡片上的倒计时来自 `approval-policy.windowSeconds`。把门控窗口调大，卡片上的数字会跟着变；`approval-policy` 未安装时没有倒计时，卡片一直有效到被回答或会话中断。
-
-英文原因的处理：自动审批的 `reason` 常常是英文（`Auto review denied tool ...`）。出卡前会做一次纯文本、无工具的一次性模型调用（`ctx.llm`）翻成中文，保留工具名、命令、路径不译；模型不可用、超时或返回不含中文时**保留英文原文**继续出卡。翻译结果按原文缓存（最多 100 条），不会每次重复调用。
-
-### relay 侧
-
-`config.json` 增加一段（**不用再建单独密钥**）：
-
-```json
-{
-  "approval": {
-    "enabled": true,
-    "host": "127.0.0.1",
-    "port": 8787,
-    "route": "1"
-  }
-}
-```
-
-- 鉴权复用 relay 顶层已有的 `gotify.clientToken`：DSH 的 `sharedKey` 填同一把即可。
-  `approval.key` 仍可作为显式覆盖。
-
-- `route` 指向发卡的私聊系列（默认 `1`）；审批卡片只支持单聊。
-- relay 会额外连一条 QQ 机器人 WebSocket（只订阅 `INTERACTION`），与现有 Gotify 单向投递并行；同一 shard 只能有一个连接，所以不要再起第二个 relay 实例。
-- 端点：`POST /approval`、`GET /approval/{askId}?wait=N`、`POST /approval/{askId}/settle`、`GET /healthz`；鉴权头 `X-Approval-Key` 或 `X-Gotify-Key`（同一把 token）。
-
-openresty 反代一条受保护路径：
-
-```nginx
-location ^~ /_qq/approval {
-    limit_req zone=qqapproval burst=10 nodelay;
-    proxy_pass http://127.0.0.1:8787;
-    proxy_read_timeout 35s;   # 长轮询 25s + 余量
-    client_max_body_size 8k;
-}
-```
-
-点击后默认**不回任何消息**：relay 只 ack、关单，按钮停止 loading。若显式配了 `allowReceipt` / `denyReceipt`，才用事件被动回复（`event_id = INTERACTION_CREATE:<id>`，不消耗主动消息额度）发一条回执。自动拒绝/网页抢先的卡片静默关闭，之后再点按钮只会被 ack、不会再生效。
-
-## 组件四：会话通知
+## 组件三：会话通知与 QQ 卡片
 
 每轮跑完，或 agent 挂起在「等你回答 / 等你授权」，推一条消息到指定出口。出口默认**公网 Gotify 网关**。插件不持 Bot 凭据、不建 WebSocket、不加依赖，只发一个 HTTP POST。任何能上网的设备（笔记本、服务器、云主机）装同一份 bundle、填网关地址和 token 就能发。每条消息带**发送设备名**（默认主机名），多台机器共用一个 QQ 也能分清。
 
-**「等待回答」还能更近一步**：如果部署里有 QQ 审批卡片那条 relay，单题单选（带选项）的提问会推成一张 QQ 卡片，每个选项一个按钮；点一下按钮就把选中项作为答案回填给 agent，不用再打开网页。多题、多选、自定义答案、计划确认仍走原来的文本通知 + 网页卡片。
+**「等待回答」还能更近一步**：配好本行的 QQ relay 后，单题单选（带选项）的提问会推成一张 QQ 卡片，每个选项一个按钮；点一下按钮就把选中项作为答案回填给 agent，不用再打开网页。多题、多选、自定义答案、计划确认仍走原来的文本通知 + 网页卡片。审批请求同理，见下面的「审批卡片」小节。
 
 ### 接线
 
@@ -542,7 +453,7 @@ agent/status          →  running → idle 的边沿 = 整个任务结束
 | `enabled` | — | `true` | 总开关 |
 | `transport` | — | `gotify` | `gotify` = 公网网关；`onebot` = 直连 NapCat 的兼容出口 |
 | `deviceName` | `DSH_QQ_NOTIFY_DEVICE` | 主机名 | 设备唯一名，多设备区分基础 |
-| `deviceLabel` | `DSH_QQ_NOTIFY_DEVICE_LABEL` | 同 `deviceName` | 给人看的名字，用于 `{device}` 与标题前缀 |
+| `deviceLabel` | `DSH_QQ_NOTIFY_DEVICE_LABEL` | 同 `deviceName` | 给人看的名字，用于 `{device}`、标题前缀和 QQ 卡片上的设备名 |
 | `deviceInTitle` | — | `false` | `true` 时 Gotify 标题加 `[设备名]` 前缀 |
 | `gotifyUrl` | `DSH_QQ_NOTIFY_GOTIFY_URL` | `''` | 网关地址，如 `https://notify.example.com` |
 | `gotifyToken` | — | `''` | 该系列的 Gotify application token；**只写密钥**，显式填写，不回显、不插值；设置页只显示是否已存在（留空保存保持不变）；全角标点/前缀大小写/漏点会自动纠正 |
@@ -554,12 +465,19 @@ agent/status          →  running → idle 的边沿 = 整个任务结束
 | `notifyOnQuestion` | — | `true` | 等用户回答时通知 |
 | `questionDelayMs` | — | `2500` | 提问通知去抖窗口（文本推送和按钮卡共用） |
 | `questionCard` | — | `true` | 单题单选的提问推成带选项按钮的 QQ 卡片；没有 relay 时自动回退文本通知 |
-| `questionCardRelayUrl` | — | `''` | 提问卡片 relay 地址（以 `/approval` 结尾）；留空继承 QQ 审批卡片行的 `relayUrl` |
-| `questionCardKey` | — | `''` | 提问卡片共享密钥；**只写密钥**，留空继承审批卡片行的 `sharedKey` |
 | `questionCardMaxOptions` | — | `6` | 选项数超过它就不发卡（最多 9，正好三行 QQ 键盘） |
-| `questionCardPollWaitSeconds` | — | `25` | 等按钮点击的长轮询窗口 |
-| `questionCardTimeoutMs` | — | `10000` | 提问卡片单次 relay 请求超时 |
 | `questionCardReceipt` | — | `''` | 点击后的被动回执文案，支持 `{label}`；留空 = 静默 |
+| `relayUrl` | — | `''` | QQ relay 的审批基地址（审批卡片与提问卡片共用），以 `/approval` 结尾，如 `https://notify.xiaz.work/_qq/approval`；支持 `${ENV}` |
+| `sharedKey` | — | `''` | relay 侧鉴权，两张卡片共用：relay 没配 `approval.key` 时填它的 `gotify.clientToken`；**只写密钥**，显式填写，不回显、不插值 |
+| `approvalCard` | — | `false` | 把待审批请求镜像成 QQ 卡片（允许／拒绝按钮）；关闭时完全不碰 `approval/request` |
+| `sendDelayMs` | — | `1200` | 发卡防抖；期间自动裁决或网页抢答就不出卡 |
+| `approvalIncludeSubagents` | — | `true` | 子代理会话发起的审批也镜像到 QQ |
+| `allowReceipt` / `denyReceipt` | — | `''` | 点击后的被动回执文案；**默认空 = 不发回调**，点完只 ack |
+| `translateEnglish` | — | `true` | 英文审批原因（多见于自动审批升级）先经宿主模型翻成中文再出卡 |
+| `translateTimeoutMs` | — | `4000` | 翻译预算；超时/失败保留英文原文，不阻塞审批 |
+| `translateProvider` / `translateModel` | — | `''` | 翻译用的模型路由；留空 = 宿主的 `agentDefaultModel` 当前选择 |
+| `cardPollWaitSeconds` | — | `25` | 两张卡片等按钮点击的长轮询窗口；点击到恢复通常 <1s |
+| `cardTimeoutMs` | — | `10000` | 单次 relay HTTP 超时（两张卡片共用） |
 | `approvalDelayMs` | — | `3000` | 审批通知去抖窗口 |
 | `includeSubagents` | — | `false` | 子会话（subagent）也通知？ |
 | `summaryChars` | — | `120` | `{reply}` 纯文本化后的预算，也是触发模型摘要的阈值 |
@@ -568,7 +486,7 @@ agent/status          →  running → idle 的边沿 = 整个任务结束
 | `summaryModel` | — | `''` | 摘要调用的 model 覆盖 |
 | `summaryTimeoutMs` | — | `4000` | 单次摘要完成的预算（毫秒） |
 | `timeoutMs` | — | `8000` | 单次 HTTP 超时，失败自动重试 1 次 |
-| `dryRun` | — | `true` | 默认开：只打日志不发消息。确认配置再关 |
+| `dryRun` | — | `true` | 默认开：只打日志不发消息（文本通知和两张 QQ 卡片都受影响）；确认配置再关 |
 | `traceFile` | — | `''` | 可选 JSONL 诊断轨迹（排障），空则不记 |
 
 `transport: onebot` 时才读 `endpoint`（默认 `http://127.0.0.1:3000`）、`token`、`targetType`（`private` / `group`）、`targetId`，对应 `DSH_QQ_NOTIFY_URL`、`DSH_QQ_NOTIFY_TOKEN`、`DSH_QQ_NOTIFY_TARGET_TYPE`、`DSH_QQ_NOTIFY_TARGET_ID`。
@@ -681,7 +599,7 @@ agent/status          →  running → idle 的边沿 = 整个任务结束
 
 链接**不在这里配置**：`dsh-notify` 在每次投递时读取 `dsh-remote` 提供的 `utilsRemote` 服务（旧版 `dsh-remote` 的 `dshRemote` 作为兼容回退，但该名字属于宿主自带的远端桥，不能由本行占用），用该行配置的 `publicUrl` 拼出 `?session=<id>`。未安装该行、反向代理未启用（`enabled: false`），或 `publicUrl` 为空、非法时，这一行整体省略，不生成死链。
 
-点击后由 `dsh-remote` 在返回的 HTML 里注入一小段选择脚本：打开**完整界面**并选中通知发起的那个会话（`?embed=1&session=<id>` 仍然是之前的嵌入视图，两者的区别见「组件五」）。
+点击后由 `dsh-remote` 在返回的 HTML 里注入一小段选择脚本：打开**完整界面**并选中通知发起的那个会话（`?embed=1&session=<id>` 仍然是之前的嵌入视图，两者的区别见「组件四」）。
 
 固定模板内部仍按下列占位符渲染，但这些字段不再对外暴露：
 
@@ -732,7 +650,7 @@ agent/status          →  running → idle 的边沿 = 整个任务结束
 - 请求带 `wait.callId`，且不是带前台倒计时的 timed wait（避免卡片在窗口关闭后还能点）；
 - 能解析出 relay 地址与密钥。
 
-**relay 从哪来**：优先用 `questionCardRelayUrl` + `questionCardKey`；留空时继承 `dsh-approval-qq` 行通过 `utilsApprovalRelay` 服务发布的实时 `relayUrl` / `sharedKey`。所以本机已经配好 QQ 审批卡片时，`dsh-notify` 不用再抄一遍密钥。
+**relay 从哪来**：就是本行的 `relayUrl` + `sharedKey`，审批卡片与提问卡片共用同一套坐标，密钥只填一次。两者都非空才会发卡；留空时提问回退文本通知、审批只走网页。
 
 **竞速与回退**：
 
@@ -749,7 +667,76 @@ agent/status          →  running → idle 的边沿 = 整个任务结束
 
 `deviceInTitle: true` 时标题变「[设备名] 原标题」。`gotifyHeaders` 自定义头合并进请求，但 `X-Gotify-Key` 始终以当前目标 token 为准，自定义头不能覆盖。
 
-## 组件五：反向代理入口
+### 审批卡片（并入本行）
+
+把 dsh 的 `approval/request` 桥到 QQ：一个待审批请求，除了网页卡片，还会在 QQ 里出现一张带「允许一次／拒绝」按钮的 markdown 卡片。点按钮即回答审批；不点则按无人值守门控的窗口自动拒绝。
+
+边界很清楚：
+
+| 谁 | 负责 |
+|---|---|
+| 本组件（DSH 内） | 是否镜像、卡片文案、与网页竞速、把按钮点击落回 waterfall |
+| relay（`gotify-qq-relay`） | 发卡、收 `INTERACTION_CREATE`、3 秒内 ack、存点击、点击后发被动回执 |
+| 无人值守门控（`approval-policy`） | 唯一期限：`windowSeconds`。本组件通过 `approvalPolicyInfo` 服务读它，不自己设 TTL |
+
+卡片和文本通知现在**同一行、同一套 relay**：`relayUrl` / `sharedKey` 只填一次，审批卡片与提问卡片共用；`dryRun`、`deviceLabel`、`timeoutMs` 也各只有一份。
+
+### 时序
+
+```text
+审批挂起
+  └─ 本组件 prepend 监听 approval/request
+       ├─ 立刻 next()：网页卡片照常弹，门控窗口开始计时
+       ├─ 防抖 sendDelayMs：期间自动裁决/网页抢答 → 不出卡
+       └─ 出卡（正文含「N 秒内未处理将自动拒绝」）
+            ├─ 网页先答 / 门控到期 → POST settle ignored（静默关闭）
+            └─ 点击 → relay ack(0) → 长轮询取到 clicked
+                 → 调 approvalPolicyInfo.withdraw(request, 结果) 关掉网页那张卡
+                 → 回填 allowed-once / rejected → POST settle（默认静默，不发回执）
+```
+
+门控到期时，本组件看到的是一次**撤回**（abort 原因 `UnattendedApprovalWindowExpired`）：卡片照旧静默关闭（settle `ignored`，原因 `auto-rejected`），但回给宿主的是门控自己的 fail-closed 结果——不会把这次「拒绝」记成 `cancelled`，模型读到的仍是拒绝。反向同理：网页先答时门控会以 `UnattendedApprovalSettledElsewhere` 撤回，本组件把卡片 settle 成 `answered-elsewhere` 并回填对方的结果。
+
+没有 TTL 字段：卡片上的倒计时来自 `approval-policy.windowSeconds`。把门控窗口调大，卡片上的数字会跟着变；`approval-policy` 未安装时没有倒计时，卡片一直有效到被回答或会话中断。
+
+英文原因的处理：自动审批的 `reason` 常常是英文（`Auto review denied tool ...`）。出卡前会做一次纯文本、无工具的一次性模型调用（`ctx.llm`）翻成中文，保留工具名、命令、路径不译；模型不可用、超时或返回不含中文时**保留英文原文**继续出卡。翻译结果按原文缓存（最多 100 条），不会每次重复调用。
+
+### relay 侧
+
+`config.json` 增加一段（**不用再建单独密钥**）：
+
+```json
+{
+  "approval": {
+    "enabled": true,
+    "host": "127.0.0.1",
+    "port": 8787,
+    "route": "1"
+  }
+}
+```
+
+- 鉴权复用 relay 顶层已有的 `gotify.clientToken`：DSH 的 `sharedKey` 填同一把即可。
+  `approval.key` 仍可作为显式覆盖。
+
+- `route` 指向发卡的私聊系列（默认 `1`）；审批卡片只支持单聊。
+- relay 会额外连一条 QQ 机器人 WebSocket（只订阅 `INTERACTION`），与现有 Gotify 单向投递并行；同一 shard 只能有一个连接，所以不要再起第二个 relay 实例。
+- 端点：`POST /approval`、`GET /approval/{askId}?wait=N`、`POST /approval/{askId}/settle`、`GET /healthz`；鉴权头 `X-Approval-Key` 或 `X-Gotify-Key`（同一把 token）。
+
+openresty 反代一条受保护路径：
+
+```nginx
+location ^~ /_qq/approval {
+    limit_req zone=qqapproval burst=10 nodelay;
+    proxy_pass http://127.0.0.1:8787;
+    proxy_read_timeout 35s;   # 长轮询 25s + 余量
+    client_max_body_size 8k;
+}
+```
+
+点击后默认**不回任何消息**：relay 只 ack、关单，按钮停止 loading。若显式配了 `allowReceipt` / `denyReceipt`，才用事件被动回复（`event_id = INTERACTION_CREATE:<id>`，不消耗主动消息额度）发一条回执。自动拒绝/网页抢先的卡片静默关闭，之后再点按钮只会被 ack、不会再生效。
+
+## 组件四：反向代理入口
 
 `dsh-remote` 在本机回环端口起一个反向代理，把「自备隧道」接进来的请求转给 DSH Web：
 
@@ -911,18 +898,18 @@ location / {
 4. 公网地址第一次访问应 302 到 `?token=…`，跟随后 200 且是原版界面；
 5. 隧道只对你的鉴权入口开放，不要把 3079 直接暴露。
 
-## 组件六：utils-ui（浏览器半侧）
+## 组件五：utils-ui（浏览器半侧）
 
-宿主半侧只有一个空 `apply()`，`client.js` 提供全部界面。`packages/ui/package.json` 声明 `dsh.client` 并导出 `./client`；patch 的 `utils-ui` 行挂裸包名，DSH 的客户端扫描器因此把 `client.js` 挂在这一行。七个宿主行不声明 `dsh.client`。
+宿主半侧只有一个空 `apply()`，`client.js` 提供全部界面。`packages/ui/package.json` 声明 `dsh.client` 并导出 `./client`；patch 的 `utils-ui` 行挂裸包名，DSH 的客户端扫描器因此把 `client.js` 挂在这一行。六个宿主行不声明 `dsh.client`。
 
-- 配置页：`plugins.row.config`，key 是 `@xi4z/dsh-utils#<行 id>`；utils-agents 一页含「递归技能发现 / 模型可见性 / 预设与技能仓库」三块，审批门控、QQ 审批卡片、通知、反向代理入口、上游流失败重试与基础记忆各一页。反向代理页可直接改监听端口、公网地址、界面策略与日志选项：界面策略、公网地址、自动登录与日志选项保存即生效，`enabled`/`listenHost`/`listenPort`/`allowRemoteListen` 保存后要重启宿主。每个配置区的「保存」旁有「恢复默认」：一次点击只对本区 `user` 层出现过的字段发 `unset`，回落到宿主的 base／默认值；本节没有用户覆盖时按钮置灰。技能列表超过 8 个默认折叠，避免把下面的配置区挤下去。
+- 配置页：`plugins.row.config`，key 是 `@xi4z/dsh-utils#<行 id>`；utils-agents 一页含「递归技能发现 / 模型可见性 / 预设与技能仓库」三块，审批门控、通知（出口与设备 / 会话通知 / QQ relay 与卡片 / 审批卡片 / 提问卡片五块）、反向代理入口、上游流失败重试与基础记忆各一页。反向代理页可直接改监听端口、公网地址、界面策略与日志选项：界面策略、公网地址、自动登录与日志选项保存即生效，`enabled`/`listenHost`/`listenPort`/`allowRemoteListen` 保存后要重启宿主。每个配置区的「保存」旁有「恢复默认」：一次点击只对本区 `user` 层出现过的字段发 `unset`，回落到宿主的 base／默认值；本节没有用户覆盖时按钮置灰。技能列表超过 8 个默认折叠，避免把下面的配置区挤下去。
 - 右侧栏：`sidebar.right.pane.tab` 的 `utils-agents` 面板，路由全部由 `@xi4z/dsh-utils-utils-agents` 提供。
 - 两套 Deploy Key 的保存/清除、技能仓库配置、版本检查与自动安装都在这个面板里。
 - 保存失败会指出「哪里出错」并带回宿主的真实原因：状态行先给区名（如「反向代理入口」）和这次保存涉及的字段；宿主消息点名字段时（schema 拒绝通常写成 `Config field "publicUrl" is not volatile`），该字段直接标成「出错位置」，并在字段下方显示红字标记。页面直接调 `settings.mutate`，`settings/conflict`（并显示两端的 revision）、`settings/rejected` 等失败原文照原样带出；走共享表单、宿主只回布尔值时没有原因可显示，页面改为提示检查该组件是否已在宿主里激活。技能开关同样先显示技能名与原因再还原。写失败后条目被重载或 revision 变化时，刷新页面再保存即可。
 
-停用 `utils-ui` 只失去界面与面板，七个宿主行继续工作。
+停用 `utils-ui` 只失去界面与面板，六个宿主行继续工作。
 
-## 组件七：上游流失败重试
+## 组件六：上游流失败重试
 
 模型供应商前面若有网关（例如 opencode2api 这类 OpenAI 兼容桥），上游连接中途断开时它会在流里回一条 `upstream SSE stream failed: …` 错误。宿主把这类终止错误归成 `PI_AI_ERROR`（除非错误尾巴恰好带 transport 字样），而 `@deepseek-ai/dsh-llm-retry` 的默认 normal 策略只重试 `EMPTY_RESPONSE`、`RATE_LIMIT`、`SERVER`、`TIMEOUT`、`TRANSPORT`，于是转身就结束整个 turn。本组件在宿主的 `agent/request-error` waterfall 上补一段有界重试，让同一个 step 重发一次。
 
@@ -1082,19 +1069,18 @@ DSH_UTILS_MEMORY_SMOKE=1 pnpm --filter @xi4z/dsh-utils-memory test
 
 ```
 @xi4z/dsh-utils/            只做拼装的 bundle：patch + locale + icon，无组件代码
-├── package.json              dsh.bundle.patch；dependencies = 七个同版本组件
+├── package.json              dsh.bundle.patch；dependencies = 六个同版本组件
 ├── pnpm-workspace.yaml       把 packages/* 串成一个 workspace，本地链接同版本组件
-├── cordis.patch.yml          七行：按裸包名挂七个组件
+├── cordis.patch.yml          六行：按裸包名挂六个组件
 ├── locale/{en,zh}.json       bundle 展示名
 ├── icon.svg
 ├── src/index.ts              空入口
-├── scripts/release.mjs       按依赖顺序发八个包，已发布版本跳过
+├── scripts/release.mjs       按依赖顺序发七个包，已发布版本跳过
 ├── test/layout.test.mjs      布局守卫
-└── packages/                 七个进发布链 + 两个留在仓库
+└── packages/                 六个进发布链 + 两个留在仓库
     ├── approval-policy/      @xi4z/dsh-utils-approval-policy   行 dsh-approval-policy
-    ├── approval-qq/          @xi4z/dsh-utils-approval-qq      行 dsh-approval-qq
     ├── memory/               @xi4z/dsh-utils-memory            已移出发布链（不发布）
-    ├── notify/               @xi4z/dsh-utils-notify
+    ├── notify/               @xi4z/dsh-utils-notify          行 dsh-notify（含审批/提问卡片）
     ├── remote/               @xi4z/dsh-utils-remote            行 dsh-remote
     ├── retry/                @xi4z/dsh-utils-retry          行 dsh-retry
     ├── unified-panel/        @xi4z/dsh-utils-unified-panel    暂时移出发布链
@@ -1102,7 +1088,7 @@ DSH_UTILS_MEMORY_SMOKE=1 pnpm --filter @xi4z/dsh-utils-memory test
     └── ui/                   @xi4z/dsh-utils-ui             行 utils-ui + client.js
 ```
 
-`packages/<名>/` 各自是标准插件包（`src/index.ts` + `locale/` + `package.json`），发布链里的七个与根包同版本发布。`packages/memory/` 与 `packages/unified-panel/` 仍留在仓库里（继续构建、跑测试），但不挂载、不计入发布链，npm 上停在最后一次发布的版本（仓库里的版本号仍跟 bundle 一致）。
+`packages/<名>/` 各自是标准插件包（`src/index.ts` + `locale/` + `package.json`），发布链里的六个与根包同版本发布。`packages/memory/` 与 `packages/unified-panel/` 仍留在仓库里（继续构建、跑测试），但不挂载、不计入发布链，npm 上停在最后一次发布的版本（仓库里的版本号仍跟 bundle 一致）。
 
 ## 开发
 

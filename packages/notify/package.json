@@ -1,7 +1,7 @@
 {
   "name": "@xi4z/dsh-utils-notify",
-  "version": "2.3.0",
-  "description": "dsh-utils component: turn-end / approval / question notifications through a Gotify gateway, tagged with the device name.",
+  "version": "3.0.0",
+  "description": "dsh-utils component: session / approval / question notifications through a Gotify gateway, plus QQ approval and question cards on one shared relay.",
   "license": "MIT",
   "author": "xi4z",
   "homepage": "https://github.com/xi4z/dsh-utils",

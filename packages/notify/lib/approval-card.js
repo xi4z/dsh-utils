@@ -1,66 +1,33 @@
 /**
- * dsh-utils approval-qq component: mirror a pending approval to QQ as a
- * markdown card with two inline-keyboard buttons, and answer the host's
- * approval waterfall from the click.
+ * QQ approval cards for `dsh-notify`.
  *
- * Division of labour (see the bundle README):
+ * A pending approval is mirrored to QQ as a markdown card with two inline
+ * keyboard buttons; a click answers the host's approval waterfall. This module
+ * owns the APPROVAL semantics: which request is mirrored, how the card reads,
+ * the race against the Web GUI, and what gets settled back into the waterfall.
+ * It holds no bot credential.
  *
- * - This component owns the APPROVAL semantics: which request is mirrored,
- *   how the card reads, the race against the Web GUI, and what gets settled
- *   back into the waterfall. It holds no bot credential.
- * - The relay (gotify-qq-relay with its approval listener) owns the QQ edge:
- *   sending the card, receiving INTERACTION_CREATE, acking inside 3s, storing
- *   the click, and sending the passive receipt. It never decides an approval.
+ * The relay (gotify-qq-relay with its approval listener) owns the QQ edge:
+ * sending the card, receiving INTERACTION_CREATE, acking inside 3s, storing the
+ * click, and sending the passive receipt. It never decides an approval.
  *
  * There is deliberately no TTL here. The only deadline is the unattended
- * gate's own window (approval-policy windowSeconds), which this component
- * reads through the approvalPolicyInfo service and echoes on the card:
- * "N seconds left, then auto-reject". When that window expires the gate
- * withdraws the request (its prompt abort), so this component closes the card
- * silently and later clicks do nothing. The reverse direction uses the same
- * service: a click calls `withdraw`, which ends the prompts still open on the
- * other surfaces (the Web GUI card and its "awaiting approval" badge).
+ * gate's own window (approval-policy windowSeconds), which this module reads
+ * through the approvalPolicyInfo service and echoes on the card: "N seconds
+ * left, then auto-reject". When that window expires the gate withdraws the
+ * request (its prompt abort), so this module closes the card silently and later
+ * clicks do nothing. The reverse direction uses the same service: a click calls
+ * `withdraw`, which ends the prompts still open on the other surfaces (the Web
+ * GUI card and its "awaiting approval" badge).
  *
  * The card is sent only after a short debounce: an auto-review decision inside
  * that window means no human is needed, so no card is sent at all.
  *
- * @module dsh-utils/approval-qq
+ * @module dsh-utils/notify/approval-card
  */
 import { hostname } from 'node:os';
 import { randomBytes } from 'node:crypto';
-import z from '@deepseek-ai/schemastery';
 import { needsTranslation, translateToChinese } from './translate.js';
-export const name = 'dsh-approval-qq';
-/**
- * Service name other dsh-utils components read to reuse this row's relay
- * coordinates. `dsh-notify` falls back to it for question cards, so the
- * write-only shared key is configured once.
- */
-export const RELAY_SERVICE = 'utilsApprovalRelay';
-/** Settings-page schema. Every key is volatile: reads are live on each request. */
-export const Config = z.object({
-    enabled: z.boolean().default(false).description('Mirror approvals to QQ. Off means the waterfall is untouched.').volatile(),
-    relayUrl: z.string().default('').description('Relay approval base URL, ending in /approval; supports ENV references.').volatile(),
-    sharedKey: z.string().default('').role('secret').description('Shared key for the relay approval endpoints. Write-only secret: editable in settings, never returned to the browser; configure it explicitly.').volatile(),
-    deviceLabel: z.string().default('').description('Human-readable device name shown on the card; empty = hostname.').volatile(),
-    sendDelayMs: z.natural().default(1200).description('Debounce before sending: an auto-decision inside it sends no card.').volatile(),
-    pollWaitSeconds: z.natural().min(1).max(30).default(25).description('Long-poll window while waiting for a click.').volatile(),
-    timeoutMs: z.natural().min(500).default(10000).description('Single relay HTTP timeout.').volatile(),
-    includeSubagents: z.boolean().default(true).description('Also mirror approvals raised by subagent sessions.').volatile(),
-    dryRun: z.boolean().default(false).description('Log the card instead of sending it.').volatile(),
-    allowReceipt: z.string().default('').description('Passive reply after an allow click; empty = no callback (silent).').volatile(),
-    denyReceipt: z.string().default('').description('Passive reply after a deny click; empty = no callback (silent).').volatile(),
-    translateEnglish: z.boolean().default(true).description('Translate English approval reasons to Chinese via the host model before rendering the card.').volatile(),
-    translateTimeoutMs: z.natural().min(200).default(4000).description('Translation budget; on timeout the original English is kept.').volatile(),
-    translateProvider: z.string().default('').description('Provider override for translation; empty = the host agentDefaultModel route.').volatile(),
-    translateModel: z.string().default('').description('Model override for translation; empty = the host agentDefaultModel route.').volatile(),
-});
-function unwrap(value) {
-    if (value !== null && typeof value === 'object' && typeof value.get === 'function') {
-        return value.get();
-    }
-    return value;
-}
 function text(value, fallback) {
     return typeof value === 'string' ? value : fallback;
 }
@@ -86,27 +53,26 @@ function safeHostname() {
         return 'unknown';
     }
 }
-/** Resolve the live config into one concrete option set. */
-export function resolveOptions(config) {
-    const value = (key) => unwrap(config?.[key]);
-    const relayUrl = expandEnv(value('relayUrl')).replace(/\/+$/, '');
+/** Resolve the approval-card fields into one concrete option set. */
+export function resolveApprovalOptions(config) {
+    const relayUrl = expandEnv(config?.relayUrl).replace(/\/+$/, '');
     return {
-        enabled: bool(value('enabled'), false),
+        approvalCard: bool(config?.approvalCard, false),
         relayUrl: relayUrl === '' || /\/approval$/.test(relayUrl) ? relayUrl : relayUrl + '/approval',
         // Deliberately not expandEnv: the shared key is an explicit write-only secret.
-        sharedKey: text(value('sharedKey'), ''),
-        deviceLabel: text(value('deviceLabel'), '') || safeHostname(),
-        sendDelayMs: num(value('sendDelayMs'), 1200),
-        pollWaitSeconds: Math.min(30, Math.max(1, num(value('pollWaitSeconds'), 25, 1))),
-        timeoutMs: num(value('timeoutMs'), 10000, 500),
-        includeSubagents: bool(value('includeSubagents'), true),
-        dryRun: bool(value('dryRun'), false),
-        allowReceipt: text(value('allowReceipt'), ''),
-        denyReceipt: text(value('denyReceipt'), ''),
-        translateEnglish: bool(value('translateEnglish'), true),
-        translateTimeoutMs: Math.max(200, num(value('translateTimeoutMs'), 4000, 200)),
-        translateProvider: text(value('translateProvider'), ''),
-        translateModel: text(value('translateModel'), ''),
+        sharedKey: text(config?.sharedKey, ''),
+        deviceLabel: text(config?.deviceLabel, '') || safeHostname(),
+        sendDelayMs: num(config?.sendDelayMs, 1200),
+        cardPollWaitSeconds: Math.min(30, Math.max(1, num(config?.cardPollWaitSeconds, 25, 1))),
+        cardTimeoutMs: num(config?.cardTimeoutMs, 10000, 500),
+        approvalIncludeSubagents: bool(config?.approvalIncludeSubagents, true),
+        dryRun: bool(config?.dryRun, false),
+        allowReceipt: text(config?.allowReceipt, ''),
+        denyReceipt: text(config?.denyReceipt, ''),
+        translateEnglish: bool(config?.translateEnglish, false),
+        translateTimeoutMs: Math.max(200, num(config?.translateTimeoutMs, 4000, 200)),
+        translateProvider: text(config?.translateProvider, ''),
+        translateModel: text(config?.translateModel, ''),
     };
 }
 /** Human-readable remaining time for the countdown line. */
@@ -300,7 +266,7 @@ async function waitForClick(relay, askId, cfg, signal, sleepFn) {
             return { kind: 'aborted' };
         try {
             const before = Date.now();
-            const state = await relay.wait(askId, cfg.pollWaitSeconds, signal);
+            const state = await relay.wait(askId, cfg.cardPollWaitSeconds, signal);
             failures = 0;
             if (state.state === 'clicked')
                 return { kind: 'clicked', choice: state.choice };
@@ -350,9 +316,9 @@ export function gateWithdrawal(signal) {
 export function createAnswerer(deps) {
     return async function answerer(request, next) {
         const cfg = deps.config();
-        if (!cfg.enabled || cfg.relayUrl === '' || cfg.sharedKey === '')
+        if (!cfg.approvalCard || cfg.relayUrl === '' || cfg.sharedKey === '')
             return next();
-        if (!cfg.includeSubagents && request.agent?.session?.header?.origin === 'subagent')
+        if (!cfg.approvalIncludeSubagents && request.agent?.session?.header?.origin === 'subagent')
             return next();
         const relay = deps.relay(cfg);
         if (!relay)
@@ -419,14 +385,14 @@ export function createAnswerer(deps) {
             now: now(),
         });
         if (cfg.dryRun) {
-            deps.log?.info('dsh-approval-qq: dryRun, would send askId=' + askId + ':\n' + markdown);
+            deps.log?.info('dsh-notify: dryRun, would send askId=' + askId + ':\n' + markdown);
             return downstream;
         }
         try {
             await relay.create({ askId, markdown, device: cfg.deviceLabel });
         }
         catch (error) {
-            deps.log?.warn('dsh-approval-qq: card send failed, keeping the GUI chain: ' + String(error?.message ?? error));
+            deps.log?.warn('dsh-notify: card send failed, keeping the GUI chain: ' + String(error?.message ?? error));
             return downstream;
         }
         const pollAbort = new AbortController();
@@ -484,7 +450,7 @@ export function createAnswerer(deps) {
                 outcome,
                 receipt: winner.choice === 'allow' ? cfg.allowReceipt : cfg.denyReceipt,
             }).catch((error) => {
-                deps.log?.warn('dsh-approval-qq: settle failed: ' + String(error?.message ?? error));
+                deps.log?.warn('dsh-notify: settle failed: ' + String(error?.message ?? error));
             });
             // The click decided the request: close the prompts still open elsewhere
             // (the Web GUI card, its "awaiting approval" badge). After the relay
@@ -497,100 +463,4 @@ export function createAnswerer(deps) {
         }
     };
 }
-/**
- * Activate the component.
- * @param ctx - host Cordis context.
- * @param config - row config; volatile fields arrive as live references.
- */
-export function apply(ctx, config = {}) {
-    const log = ctx.logger;
-    const read = () => resolveOptions(config);
-    const policyInfo = () => {
-        const get = ctx.get;
-        return typeof get === 'function' ? get('approvalPolicyInfo') : undefined;
-    };
-    const serviceOf = (serviceName) => {
-        const get = ctx.get;
-        return typeof get === 'function' ? get(serviceName) : undefined;
-    };
-    const translationCache = new Map();
-    const resolveModelRoute = (cfg) => {
-        if (cfg.translateProvider !== '' && cfg.translateModel !== '') {
-            return { provider: cfg.translateProvider, model: cfg.translateModel };
-        }
-        try {
-            const selection = serviceOf('agentDefaultModel')?.currentSelection?.();
-            if (typeof selection?.provider === 'string' && typeof selection.model === 'string'
-                && selection.provider !== '' && selection.model !== '') {
-                return { provider: selection.provider, model: selection.model };
-            }
-        }
-        catch {
-            // a missing or projecting service is not fatal: fall back to English
-        }
-        return undefined;
-    };
-    const translate = async (source, budgetMs, signal) => {
-        const cached = translationCache.get(source);
-        if (cached !== undefined)
-            return cached;
-        const llm = serviceOf('llm');
-        if (!llm || typeof llm.stream !== 'function')
-            return undefined;
-        const route = resolveModelRoute(read());
-        if (route === undefined) {
-            log.warn('dsh-approval-qq: no model route for translation; keeping the English reason');
-            return undefined;
-        }
-        try {
-            const translated = await translateToChinese(llm, route, source, { timeoutMs: budgetMs, signal });
-            if (translated === undefined)
-                return undefined;
-            if (translationCache.size >= 100) {
-                const oldest = translationCache.keys().next().value;
-                if (oldest !== undefined)
-                    translationCache.delete(oldest);
-            }
-            translationCache.set(source, translated);
-            return translated;
-        }
-        catch (error) {
-            log.warn('dsh-approval-qq: translation failed: ' + String(error?.message ?? error));
-            return undefined;
-        }
-    };
-    const answerer = createAnswerer({
-        config: read,
-        policyInfo,
-        relay: (cfg) => createRelayClient({ baseUrl: cfg.relayUrl, key: cfg.sharedKey, timeoutMs: cfg.timeoutMs }),
-        translate,
-        log,
-    });
-    const initial = read();
-    log.info('dsh-approval-qq: active (enabled=' + initial.enabled + ', relay=' + (initial.relayUrl === '' ? '<unset>' : initial.relayUrl) + ', '
-        + 'device=' + initial.deviceLabel + ', sendDelay=' + initial.sendDelayMs + 'ms, dryRun=' + initial.dryRun + ')');
-    const dispose = ctx.on('approval/request', answerer, { prepend: true });
-    ctx.effect(() => dispose);
-    // Share the relay coordinates with sibling components (dsh-notify's question
-    // card). The key stays in-process; it is never sent to a browser. A missing
-    // provide API or a competing provider just means the sibling keeps its own
-    // explicit configuration.
-    const provide = ctx.provide;
-    if (typeof provide === 'function') {
-        ctx.effect(() => {
-            try {
-                return provide.call(ctx, RELAY_SERVICE, {
-                    relayInfo: () => {
-                        const cfg = read();
-                        return { relayUrl: cfg.relayUrl, sharedKey: cfg.sharedKey };
-                    },
-                });
-            }
-            catch (error) {
-                log.warn('dsh-approval-qq: cannot provide ' + RELAY_SERVICE + ': ' + String(error?.message ?? error));
-                return () => { };
-            }
-        });
-    }
-}
-//# sourceMappingURL=index.js.map
+//# sourceMappingURL=approval-card.js.map

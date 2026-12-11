@@ -50,6 +50,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
+import { type ApprovalOptions } from './approval-card.js';
 export declare const name = "dsh-notify";
 /** Turn-end reasons a deployment may subscribe to. */
 export declare const NOTIFY_REASONS: readonly ["completed", "error", "aborted", "blocked"];
@@ -86,13 +87,22 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     notifyOnApproval: z<boolean, boolean, "volatile-defined">;
     notifyOnQuestion: z<boolean, boolean, "volatile-defined">;
     questionDelayMs: z<number, number, "volatile-defined">;
+    relayUrl: z<string, string, "volatile-defined">;
+    sharedKey: z<string, string | undefined, "volatile">;
+    approvalCard: z<boolean, boolean, "volatile-defined">;
+    sendDelayMs: z<number, number, "volatile-defined">;
+    approvalIncludeSubagents: z<boolean, boolean, "volatile-defined">;
+    allowReceipt: z<string, string, "volatile-defined">;
+    denyReceipt: z<string, string, "volatile-defined">;
+    translateEnglish: z<boolean, boolean, "volatile-defined">;
+    translateTimeoutMs: z<number, number, "volatile-defined">;
+    translateProvider: z<string, string, "volatile-defined">;
+    translateModel: z<string, string, "volatile-defined">;
     questionCard: z<boolean, boolean, "volatile-defined">;
-    questionCardRelayUrl: z<string, string, "volatile-defined">;
-    questionCardKey: z<string, string | undefined, "volatile">;
     questionCardMaxOptions: z<number, number, "volatile-defined">;
-    questionCardPollWaitSeconds: z<number, number, "volatile-defined">;
-    questionCardTimeoutMs: z<number, number, "volatile-defined">;
     questionCardReceipt: z<string, string, "volatile-defined">;
+    cardPollWaitSeconds: z<number, number, "volatile-defined">;
+    cardTimeoutMs: z<number, number, "volatile-defined">;
     approvalDelayMs: z<number, number, "volatile-defined">;
     includeSubagents: z<boolean, boolean, "volatile-defined">;
     summaryChars: z<number, number, "volatile-defined">;
@@ -122,13 +132,22 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     notifyOnApproval: z<boolean, boolean, "volatile-defined">;
     notifyOnQuestion: z<boolean, boolean, "volatile-defined">;
     questionDelayMs: z<number, number, "volatile-defined">;
+    relayUrl: z<string, string, "volatile-defined">;
+    sharedKey: z<string, string | undefined, "volatile">;
+    approvalCard: z<boolean, boolean, "volatile-defined">;
+    sendDelayMs: z<number, number, "volatile-defined">;
+    approvalIncludeSubagents: z<boolean, boolean, "volatile-defined">;
+    allowReceipt: z<string, string, "volatile-defined">;
+    denyReceipt: z<string, string, "volatile-defined">;
+    translateEnglish: z<boolean, boolean, "volatile-defined">;
+    translateTimeoutMs: z<number, number, "volatile-defined">;
+    translateProvider: z<string, string, "volatile-defined">;
+    translateModel: z<string, string, "volatile-defined">;
     questionCard: z<boolean, boolean, "volatile-defined">;
-    questionCardRelayUrl: z<string, string, "volatile-defined">;
-    questionCardKey: z<string, string | undefined, "volatile">;
     questionCardMaxOptions: z<number, number, "volatile-defined">;
-    questionCardPollWaitSeconds: z<number, number, "volatile-defined">;
-    questionCardTimeoutMs: z<number, number, "volatile-defined">;
     questionCardReceipt: z<string, string, "volatile-defined">;
+    cardPollWaitSeconds: z<number, number, "volatile-defined">;
+    cardTimeoutMs: z<number, number, "volatile-defined">;
     approvalDelayMs: z<number, number, "volatile-defined">;
     includeSubagents: z<boolean, boolean, "volatile-defined">;
     summaryChars: z<number, number, "volatile-defined">;
@@ -166,12 +185,21 @@ export interface NotifyConfig {
     readonly notifyOnApproval?: MaybeRef<boolean>;
     readonly notifyOnQuestion?: MaybeRef<boolean>;
     readonly questionDelayMs?: MaybeRef<number>;
+    readonly relayUrl?: MaybeRef<string>;
+    readonly sharedKey?: MaybeRef<string>;
+    readonly approvalCard?: MaybeRef<boolean>;
+    readonly sendDelayMs?: MaybeRef<number>;
+    readonly approvalIncludeSubagents?: MaybeRef<boolean>;
+    readonly allowReceipt?: MaybeRef<string>;
+    readonly denyReceipt?: MaybeRef<string>;
+    readonly translateEnglish?: MaybeRef<boolean>;
+    readonly translateTimeoutMs?: MaybeRef<number>;
+    readonly translateProvider?: MaybeRef<string>;
+    readonly translateModel?: MaybeRef<string>;
+    readonly cardPollWaitSeconds?: MaybeRef<number>;
+    readonly cardTimeoutMs?: MaybeRef<number>;
     readonly questionCard?: MaybeRef<boolean>;
-    readonly questionCardRelayUrl?: MaybeRef<string>;
-    readonly questionCardKey?: MaybeRef<string>;
     readonly questionCardMaxOptions?: MaybeRef<number>;
-    readonly questionCardPollWaitSeconds?: MaybeRef<number>;
-    readonly questionCardTimeoutMs?: MaybeRef<number>;
     readonly questionCardReceipt?: MaybeRef<string>;
     readonly approvalDelayMs?: MaybeRef<number>;
     readonly includeSubagents?: MaybeRef<boolean>;
@@ -185,7 +213,7 @@ export interface NotifyConfig {
     readonly traceFile?: MaybeRef<string>;
 }
 /** Normalized options with every default applied. */
-interface Options {
+interface Options extends ApprovalOptions {
     enabled: boolean;
     transport: 'gotify' | 'onebot';
     endpoint: string;
@@ -198,18 +226,13 @@ interface Options {
     gotifyHeaders: Readonly<Record<string, string>>;
     targets: readonly NotifyTarget[];
     deviceName: string;
-    deviceLabel: string;
     deviceInTitle: boolean;
     notifyOnReasons: readonly NotifyReason[];
     notifyOnApproval: boolean;
     notifyOnQuestion: boolean;
     questionDelayMs: number;
     questionCard: boolean;
-    questionCardRelayUrl: string;
-    questionCardKey: string;
     questionCardMaxOptions: number;
-    questionCardPollWaitSeconds: number;
-    questionCardTimeoutMs: number;
     questionCardReceipt: string;
     approvalDelayMs: number;
     includeSubagents: boolean;
@@ -219,7 +242,6 @@ interface Options {
     summaryModel: string;
     summaryTimeoutMs: number;
     timeoutMs: number;
-    dryRun: boolean;
     traceFile: string;
 }
 /**

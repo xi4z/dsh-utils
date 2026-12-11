@@ -56,6 +56,15 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import z from '@deepseek-ai/schemastery'
 import { needsSummary, summarizeReply, type LlmRuntime, type ModelRoute } from './summarize.js'
+import { needsTranslation, translateToChinese } from './translate.js'
+import {
+  createAnswerer as createApprovalAnswerer,
+  createRelayClient as createApprovalRelayClient,
+  resolveApprovalOptions,
+  type ApprovalOptions,
+  type ApprovalPolicyInfo,
+  type Logger as ApprovalLogger,
+} from './approval-card.js'
 import {
   createQuestionCardAnswerer,
   createQuestionRelayClient,
@@ -109,12 +118,22 @@ const DEFAULTS = {
   approvalDelayMs: 3000,
   /** 单题单选的提问默认推成可点按钮的 QQ 卡片（需要 relay；不可用时回退文本）。 */
   questionCard: true,
-  questionCardRelayUrl: '',
-  questionCardKey: '',
   questionCardMaxOptions: 6,
-  questionCardPollWaitSeconds: 25,
-  questionCardTimeoutMs: 10000,
   questionCardReceipt: '',
+  /** QQ relay, shared by the approval card and the question card. */
+  relayUrl: '',
+  sharedKey: '',
+  approvalCard: false,
+  sendDelayMs: 1200,
+  cardPollWaitSeconds: 25,
+  cardTimeoutMs: 10000,
+  approvalIncludeSubagents: true,
+  allowReceipt: '',
+  denyReceipt: '',
+  translateEnglish: true,
+  translateTimeoutMs: 4000,
+  translateProvider: '',
+  translateModel: '',
   includeSubagents: false,
   summaryChars: 120,
   /** 回复超预算时让宿主模型压成一句；失败回退纯截断。 */
@@ -171,13 +190,25 @@ export const Config = z.object({
   notifyOnApproval: z.boolean().default(DEFAULTS.notifyOnApproval).description('Notify when an approval decision is pending.').volatile(),
   notifyOnQuestion: z.boolean().default(DEFAULTS.notifyOnQuestion).description('Notify when a question is waiting for you.').volatile(),
   questionDelayMs: z.natural().default(DEFAULTS.questionDelayMs).description('Question debounce; an answer inside it suppresses the push.').volatile(),
-  questionCard: z.boolean().default(DEFAULTS.questionCard).description('Mirror a single-select question as a QQ card with one button per option; needs the QQ relay (inherited from approval-qq, or set below).').volatile(),
-  questionCardRelayUrl: z.string().default(DEFAULTS.questionCardRelayUrl).description('Question-card relay URL ending in /approval; empty = inherit approval-qq.').volatile(),
-  questionCardKey: z.transform(z.string(), (value: string) => value.trim() === '' ? undefined : value).role('secret').description('Question-card relay key (same as approval-qq sharedKey); write-only, empty = inherit approval-qq.').volatile(),
+  // -- QQ relay: one set of coordinates for both card types --
+  relayUrl: z.string().default(DEFAULTS.relayUrl).description('Relay approval base URL, ending in /approval; supports ${ENV}.').volatile(),
+  sharedKey: z.transform(z.string(), (value: string) => value.trim() === '' ? undefined : value).role('secret').description('Shared key for the relay card endpoints (approval and question). Write-only secret: editable in settings, never returned to the browser; no env interpolation.').volatile(),
+  // -- approval cards --
+  approvalCard: z.boolean().default(DEFAULTS.approvalCard).description('Mirror a pending approval to QQ as a card with allow/deny buttons; a click answers the waterfall.').volatile(),
+  sendDelayMs: z.natural().default(DEFAULTS.sendDelayMs).description('Approval-card debounce: an automatic decision inside it sends no card.').volatile(),
+  approvalIncludeSubagents: z.boolean().default(DEFAULTS.approvalIncludeSubagents).description('Also mirror approvals raised by subagent sessions.').volatile(),
+  allowReceipt: z.string().default(DEFAULTS.allowReceipt).description('Passive reply after an allow click; empty = silent.').volatile(),
+  denyReceipt: z.string().default(DEFAULTS.denyReceipt).description('Passive reply after a deny click; empty = silent.').volatile(),
+  translateEnglish: z.boolean().default(DEFAULTS.translateEnglish).description('Translate English approval reasons to Chinese via the host model before rendering the card.').volatile(),
+  translateTimeoutMs: z.natural().min(200).default(DEFAULTS.translateTimeoutMs).description('Translation budget; on timeout the original English is kept.').volatile(),
+  translateProvider: z.string().default(DEFAULTS.translateProvider).description('Provider override for translation; empty = the host agentDefaultModel route.').volatile(),
+  translateModel: z.string().default(DEFAULTS.translateModel).description('Model override for translation; empty = the host agentDefaultModel route.').volatile(),
+  // -- question cards --
+  questionCard: z.boolean().default(DEFAULTS.questionCard).description('Mirror a single-select question as a QQ card with one button per option; needs relayUrl and sharedKey.').volatile(),
   questionCardMaxOptions: z.natural().min(1).max(9).default(DEFAULTS.questionCardMaxOptions).description('Largest option list still carded; 9 fits three QQ keyboard rows.').volatile(),
-  questionCardPollWaitSeconds: z.natural().min(1).max(30).default(DEFAULTS.questionCardPollWaitSeconds).description('Long-poll window while waiting for a button click.').volatile(),
-  questionCardTimeoutMs: z.natural().min(500).default(DEFAULTS.questionCardTimeoutMs).description('Single relay HTTP timeout for the question card.').volatile(),
   questionCardReceipt: z.string().default(DEFAULTS.questionCardReceipt).description('Passive reply after a click; {label} expands to the chosen option. Empty = silent.').volatile(),
+  cardPollWaitSeconds: z.natural().min(1).max(30).default(DEFAULTS.cardPollWaitSeconds).description('Long-poll window while waiting for a card click.').volatile(),
+  cardTimeoutMs: z.natural().min(500).default(DEFAULTS.cardTimeoutMs).description('Single relay HTTP timeout for both card types.').volatile(),
   approvalDelayMs: z.natural().default(DEFAULTS.approvalDelayMs).description('Approval debounce; an automatic decision inside it suppresses the push.').volatile(),
   includeSubagents: z.boolean().default(DEFAULTS.includeSubagents).description('Also notify sessions whose header.origin is subagent.').volatile(),
   summaryChars: z.natural().default(DEFAULTS.summaryChars).description('Plain-text budget for {reply}.').volatile(),
@@ -218,12 +249,21 @@ export interface NotifyConfig {
   readonly notifyOnApproval?: MaybeRef<boolean>
   readonly notifyOnQuestion?: MaybeRef<boolean>
   readonly questionDelayMs?: MaybeRef<number>
+  readonly relayUrl?: MaybeRef<string>
+  readonly sharedKey?: MaybeRef<string>
+  readonly approvalCard?: MaybeRef<boolean>
+  readonly sendDelayMs?: MaybeRef<number>
+  readonly approvalIncludeSubagents?: MaybeRef<boolean>
+  readonly allowReceipt?: MaybeRef<string>
+  readonly denyReceipt?: MaybeRef<string>
+  readonly translateEnglish?: MaybeRef<boolean>
+  readonly translateTimeoutMs?: MaybeRef<number>
+  readonly translateProvider?: MaybeRef<string>
+  readonly translateModel?: MaybeRef<string>
+  readonly cardPollWaitSeconds?: MaybeRef<number>
+  readonly cardTimeoutMs?: MaybeRef<number>
   readonly questionCard?: MaybeRef<boolean>
-  readonly questionCardRelayUrl?: MaybeRef<string>
-  readonly questionCardKey?: MaybeRef<string>
   readonly questionCardMaxOptions?: MaybeRef<number>
-  readonly questionCardPollWaitSeconds?: MaybeRef<number>
-  readonly questionCardTimeoutMs?: MaybeRef<number>
   readonly questionCardReceipt?: MaybeRef<string>
   readonly approvalDelayMs?: MaybeRef<number>
   readonly includeSubagents?: MaybeRef<boolean>
@@ -238,7 +278,7 @@ export interface NotifyConfig {
 }
 
 /** Normalized options with every default applied. */
-interface Options {
+interface Options extends ApprovalOptions {
   enabled: boolean
   transport: 'gotify' | 'onebot'
   endpoint: string
@@ -251,18 +291,13 @@ interface Options {
   gotifyHeaders: Readonly<Record<string, string>>
   targets: readonly NotifyTarget[]
   deviceName: string
-  deviceLabel: string
   deviceInTitle: boolean
   notifyOnReasons: readonly NotifyReason[]
   notifyOnApproval: boolean
   notifyOnQuestion: boolean
   questionDelayMs: number
   questionCard: boolean
-  questionCardRelayUrl: string
-  questionCardKey: string
   questionCardMaxOptions: number
-  questionCardPollWaitSeconds: number
-  questionCardTimeoutMs: number
   questionCardReceipt: string
   approvalDelayMs: number
   includeSubagents: boolean
@@ -272,7 +307,6 @@ interface Options {
   summaryModel: string
   summaryTimeoutMs: number
   timeoutMs: number
-  dryRun: boolean
   traceFile: string
 }
 
@@ -492,6 +526,23 @@ export function targetMatchesDevice(target: NotifyTarget, cfg: Pick<Options, 'de
 export function normalizeOptions(config: NotifyConfig | undefined): Options {
   const value = <T>(key: keyof NotifyConfig): T | undefined => unwrap<T>(config?.[key] as MaybeRef<T> | undefined)
   const options: Options = {
+    // QQ card fields (approval + question) normalize through the card module so
+    // the row config has exactly one set of relay coordinates.
+    ...resolveApprovalOptions({
+      approvalCard: value<boolean>('approvalCard'),
+      relayUrl: value<string>('relayUrl'),
+      sharedKey: value<string>('sharedKey'),
+      sendDelayMs: value<number>('sendDelayMs'),
+      cardPollWaitSeconds: value<number>('cardPollWaitSeconds'),
+      cardTimeoutMs: value<number>('cardTimeoutMs'),
+      approvalIncludeSubagents: value<boolean>('approvalIncludeSubagents'),
+      allowReceipt: value<string>('allowReceipt'),
+      denyReceipt: value<string>('denyReceipt'),
+      translateEnglish: value<boolean>('translateEnglish'),
+      translateTimeoutMs: value<number>('translateTimeoutMs'),
+      translateProvider: value<string>('translateProvider'),
+      translateModel: value<string>('translateModel'),
+    }),
     enabled: bool(value<boolean>('enabled'), DEFAULTS.enabled),
     transport: value<string>('transport') === 'onebot' ? 'onebot' : 'gotify',
     endpoint: str(expandEnv(value<string>('endpoint')), DEFAULTS.endpoint),
@@ -512,12 +563,7 @@ export function normalizeOptions(config: NotifyConfig | undefined): Options {
     notifyOnQuestion: bool(value<boolean>('notifyOnQuestion'), DEFAULTS.notifyOnQuestion),
     questionDelayMs: num(value<number>('questionDelayMs'), DEFAULTS.questionDelayMs),
     questionCard: bool(value<boolean>('questionCard'), DEFAULTS.questionCard),
-    questionCardRelayUrl: str(expandEnv(value<string>('questionCardRelayUrl')), DEFAULTS.questionCardRelayUrl),
-    // Explicit write-only secret: no env interpolation, same rule as gotifyToken.
-    questionCardKey: str(value<string>('questionCardKey'), DEFAULTS.questionCardKey),
     questionCardMaxOptions: Math.min(9, Math.max(1, num(value<number>('questionCardMaxOptions'), DEFAULTS.questionCardMaxOptions, 1))),
-    questionCardPollWaitSeconds: Math.min(30, Math.max(1, num(value<number>('questionCardPollWaitSeconds'), DEFAULTS.questionCardPollWaitSeconds, 1))),
-    questionCardTimeoutMs: num(value<number>('questionCardTimeoutMs'), DEFAULTS.questionCardTimeoutMs, 500),
     questionCardReceipt: str(value<string>('questionCardReceipt'), DEFAULTS.questionCardReceipt),
     approvalDelayMs: num(value<number>('approvalDelayMs'), DEFAULTS.approvalDelayMs),
     includeSubagents: bool(value<boolean>('includeSubagents'), DEFAULTS.includeSubagents),
@@ -1358,33 +1404,18 @@ export function apply(ctx: Context, config: NotifyConfig = {}): void {
   }
 
   /**
-   * Relay credentials for the question card: explicit fields win, otherwise the
-   * approval-qq row's live relay config is inherited (it owns the same relay
-   * and the write-only shared key, so users do not repeat the secret).
+   * Relay credentials for the question card. The row owns one relay: the same
+   * coordinates the approval card uses, so the write-only key is entered once.
    */
   const questionRelayInfo = (cfg: QuestionCardConfig): { relayUrl: string; key: string } | undefined => {
-    if (cfg.questionCardRelayUrl !== '' && cfg.questionCardKey !== '') {
-      return { relayUrl: cfg.questionCardRelayUrl, key: cfg.questionCardKey }
-    }
-    const get = (ctx as unknown as { get?: (name: string) => unknown }).get
-    try {
-      const service = get?.call(ctx, 'utilsApprovalRelay') as {
-        relayInfo?: () => { relayUrl?: unknown; sharedKey?: unknown }
-      } | undefined
-      const info = service?.relayInfo?.()
-      const relayUrl = typeof info?.relayUrl === 'string' ? info.relayUrl.trim() : ''
-      const key = typeof info?.sharedKey === 'string' ? info.sharedKey.trim() : ''
-      if (relayUrl !== '' && key !== '') return { relayUrl, key }
-    } catch {
-      // A missing or older approval-qq row simply means no card.
-    }
-    return undefined
+    if (cfg.relayUrl === '' || cfg.sharedKey === '') return undefined
+    return { relayUrl: cfg.relayUrl, key: cfg.sharedKey }
   }
 
   const questionRelay = (cfg: QuestionCardConfig): QuestionRelayClient | undefined => {
     const info = questionRelayInfo(cfg)
     if (!info) return undefined
-    return createQuestionRelayClient({ baseUrl: info.relayUrl, key: info.key, timeoutMs: cfg.questionCardTimeoutMs })
+    return createQuestionRelayClient({ baseUrl: info.relayUrl, key: info.key, timeoutMs: cfg.cardTimeoutMs })
   }
 
   /** Text notification used when the card cannot be delivered. */
@@ -1486,6 +1517,62 @@ export function apply(ctx: Context, config: NotifyConfig = {}): void {
     if (!cfg.summarize || !needsSummary(full, cfg.summaryChars)) return plain(reply, cfg.summaryChars)
     return (await summarize(cfg, full)) ?? plain(reply, cfg.summaryChars)
   }
+
+  // ---- approval cards (merged from the former dsh-approval-qq row) ----
+
+  /** Read-only view the unattended gate publishes; absent means no countdown. */
+  const policyInfo = (): ApprovalPolicyInfo | undefined => {
+    const get = (ctx as unknown as { get?: (name: string) => unknown }).get
+    try {
+      return get?.call(ctx, 'approvalPolicyInfo') as ApprovalPolicyInfo | undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /** English approval reasons are translated once per distinct text. */
+  const translations = new Map<string, string>()
+  const translateReason = async (source: string, budgetMs: number, signal?: AbortSignal): Promise<string | undefined> => {
+    const cached = translations.get(source)
+    if (cached !== undefined) return cached
+    const llm = llmService()
+    if (!llm) return undefined
+    const cfg = read()
+    const route = cfg.translateProvider !== '' && cfg.translateModel !== ''
+      ? { provider: cfg.translateProvider, model: cfg.translateModel }
+      : summaryRoute(cfg)
+    if (route === undefined) {
+      logger.warn('dsh-notify: no model route for approval translation; keeping the English reason')
+      return undefined
+    }
+    try {
+      const translated = await translateToChinese(llm, route, source, { timeoutMs: budgetMs, signal })
+      if (translated === undefined) return undefined
+      if (translations.size >= 100) {
+        const oldest = translations.keys().next().value
+        if (oldest !== undefined) translations.delete(oldest)
+      }
+      translations.set(source, translated)
+      return translated
+    } catch (error) {
+      logger.warn('dsh-notify: approval translation failed: ' + errorMessage(error))
+      return undefined
+    }
+  }
+
+  /**
+   * One waterfall listener for both surfaces: it answers an approval from the
+   * QQ card when the row is configured for it, and otherwise hands the request
+   * straight down the chain (`next()`).
+   */
+  const approvalAnswerer = createApprovalAnswerer({
+    config: read,
+    policyInfo,
+    relay: (cfg) => createApprovalRelayClient({ baseUrl: cfg.relayUrl, key: cfg.sharedKey, timeoutMs: cfg.cardTimeoutMs }),
+    translate: translateReason,
+    log: logger as unknown as ApprovalLogger,
+  })
+  ctx.effect(() => eventOn.call(ctx, 'approval/request', approvalAnswerer as never, { prepend: true }))
 
   /** Render and deliver one finished turn; the summary call happens here. */
   const notifyTurn = async (agent: AgentLike, state: TurnState, cfg: Options): Promise<void> => {
@@ -1627,7 +1714,7 @@ export function apply(ctx: Context, config: NotifyConfig = {}): void {
     const agent = payload.agent
 
     // A subagent session carries `header.origin === 'subagent'` (the same
-    // marker dsh-approval-qq and dsh-approval-policy read). The agent registry
+    // marker dsh-approval-policy reads). The agent registry
     // only exposes `list()`; deriving "root" from it would treat every live
     // agent as its own root and defeat `includeSubagents: false`.
     const isSubagent = agent.session?.header?.origin === 'subagent'

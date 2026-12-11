@@ -19,7 +19,6 @@ window.__ModuleLoader__.load({
     // package name and by `${bundle}#${rowId}`.
     const BUNDLE = '@xi4z/dsh-utils'
     const APPROVAL_NS = 'dsh-approval-policy'
-    const APPROVAL_QQ_NS = 'dsh-approval-qq'
     const NOTIFY_NS = 'dsh-notify'
     const REMOTE_NS = 'dsh-remote'
     const RETRY_NS = 'dsh-retry'
@@ -62,24 +61,6 @@ window.__ModuleLoader__.load({
       { key: 'autoReviewContent', label: '回传复核内容', kind: 'boolean', hint: '窗口拒绝的是自动审批发起的请求时，把复核内容附进模型读到的工具结果。' },
     ]
 
-    const APPROVAL_QQ_FIELDS = [
-      { key: 'enabled', label: '启用 QQ 审批卡片', kind: 'boolean', hint: '关闭时完全不碰 approval/request。' },
-      { key: 'relayUrl', label: 'relay 审批地址', kind: 'text', hint: '以 /approval 结尾，例如 https://notify.example.com/_qq/approval；支持 ${ENV}。' },
-      { key: 'sharedKey', label: '共享密钥', kind: 'secret', hint: '只写密钥；relay 没配 approval.key 时复用它的 gotify.clientToken。' },
-      { key: 'deviceLabel', label: '设备名', kind: 'text', hint: '卡片上显示；留空取主机名。' },
-      { key: 'sendDelayMs', label: '发卡防抖（毫秒）', kind: 'number', min: 0, hint: '自动裁决落在这个窗口内就不出卡。' },
-      { key: 'pollWaitSeconds', label: '长轮询窗口（秒）', kind: 'number', min: 1, max: 30, hint: 'relay 侧等待点击的时长；点击后通常 1 秒内恢复。' },
-      { key: 'timeoutMs', label: '单次请求超时（毫秒）', kind: 'number', min: 500 },
-      { key: 'includeSubagents', label: '包含子会话', kind: 'boolean', hint: '子代理会话的审批也镜像到 QQ。' },
-      { key: 'dryRun', label: '只记日志不发卡', kind: 'boolean', hint: '确认 relay 配置无误后再关闭。' },
-      { key: 'allowReceipt', label: '允许回执文案', kind: 'text', hint: '留空 = 点击后不发被动回执。' },
-      { key: 'denyReceipt', label: '拒绝回执文案', kind: 'text' },
-      { key: 'translateEnglish', label: '英文原因翻译成中文', kind: 'boolean', hint: '自动审批的英文原因先经宿主模型翻译，失败保留原文。' },
-      { key: 'translateTimeoutMs', label: '翻译预算（毫秒）', kind: 'number', min: 200 },
-      { key: 'translateProvider', label: '翻译 provider', kind: 'text', hint: '留空 = 宿主的 agentDefaultModel 当前选择。' },
-      { key: 'translateModel', label: '翻译 model', kind: 'text' },
-    ]
-
     const REASONS = [
       ['completed', '完成'],
       ['error', '出错'],
@@ -89,7 +70,7 @@ window.__ModuleLoader__.load({
 
     const NOTIFY_FIELDS = [
       { key: 'enabled', label: '启用', kind: 'boolean', hint: '总开关；关掉后本设备不发任何通知。正文固定：Gotify 出口按 markdown 排版（加粗字段名、会话 id / 目录放行内代码、回复用引用块），末尾是「跳转至会话」文字超链接（取反向代理入口的公网地址，消息里不摊开长链接）。' },
-      { key: 'dryRun', label: '只记日志', kind: 'boolean', hint: '开启时只写日志不发消息，确认配置无误后再关闭。' },
+      { key: 'dryRun', label: '只记日志', kind: 'boolean', hint: '开启时只写日志不发消息（通知和 QQ 卡片都受影响），确认配置无误后再关闭。' },
       {
         key: 'transport', label: '出口', kind: 'select',
         options: [['gotify', 'Gotify 网关'], ['onebot', 'OneBot 直连（已废弃）']],
@@ -104,28 +85,49 @@ window.__ModuleLoader__.load({
         hint: 'JSON 数组：[{"name":"qq-home","url":"https://…","token":"…","priority":3,"devices":["办公本"]}]；非空时忽略上面的单目标字段。注意：token 在数组里无法标为只写密钥，会明文出现在本页，建议改用 tokenEnv。',
       },
       { key: 'deviceName', label: '设备名', kind: 'text', hint: '留空取主机名；多设备区分的基础。' },
-      { key: 'deviceLabel', label: '设备显示名', kind: 'text', hint: '渲染到 {device} 占位符；留空同设备名。' },
+      { key: 'deviceLabel', label: '设备显示名', kind: 'text', hint: '渲染到 {device} 占位符，也是 QQ 卡片上的设备名；留空同设备名。' },
       { key: 'deviceInTitle', label: '标题带设备名', kind: 'boolean', hint: 'true 时 Gotify 标题加 [设备名] 前缀。' },
+      { key: 'timeoutMs', label: '请求超时（毫秒）', kind: 'number', min: 100, hint: '单次 HTTP 超时；失败自动重试一次。' },
+    ]
+
+    const TURN_FIELDS = [
       { key: 'notifyOnReasons', label: '通知的结束原因', kind: 'checks', options: REASONS, hint: '至少选一个；全不选会回落默认的完成、出错、中止。' },
       { key: 'notifyOnApproval', label: '等待授权时通知', kind: 'boolean', hint: '审批请求挂起时推送；被自动裁决的不会打扰。' },
       { key: 'notifyOnQuestion', label: '等待回答时通知', kind: 'boolean', hint: 'ask_user_question / 计划确认挂起时推送。' },
+      { key: 'approvalDelayMs', label: '审批去抖（毫秒）', kind: 'number', min: 0, hint: '窗口内已自动裁决就取消文本推送。' },
       { key: 'questionDelayMs', label: '提问去抖（毫秒）', kind: 'number', min: 0, hint: '窗口内已在界面答复就取消推送。' },
-      { key: 'questionCard', label: '提问发成带选项按钮的 QQ 卡片', kind: 'boolean', hint: '单题单选的提问推成 QQ 卡片，每个选项一个按钮，点一下直接作答；多题/多选/自定义答案仍走网页。需要 relay：默认继承 QQ 审批卡片那一行的 relay 地址与共享密钥。' },
-      { key: 'questionCardRelayUrl', label: '提问卡片 relay 地址', kind: 'text', hint: '留空 = 继承 QQ 审批卡片的 relayUrl；以 /approval 结尾。' },
-      { key: 'questionCardKey', label: '提问卡片共享密钥', kind: 'secret', hint: '只写密钥；留空 = 继承 QQ 审批卡片的 sharedKey。' },
-      { key: 'questionCardMaxOptions', label: '最多几个选项发按钮', kind: 'number', min: 1, max: 9, hint: '超过这个数量的选项列表回退文本通知；9 = 三行 QQ 键盘。' },
-      { key: 'questionCardPollWaitSeconds', label: '等点击的长轮询（秒）', kind: 'number', min: 1, max: 30 },
-      { key: 'questionCardTimeoutMs', label: '提问卡片请求超时（毫秒）', kind: 'number', min: 500 },
-      { key: 'questionCardReceipt', label: '点击后的回执', kind: 'text', hint: '留空 = 静默；支持 {label}，例如「✅ 已回答：{label}」。' },
-      { key: 'approvalDelayMs', label: '审批去抖（毫秒）', kind: 'number', min: 0, hint: '窗口内已自动裁决就取消推送。' },
-      { key: 'includeSubagents', label: '包含子会话', kind: 'boolean', hint: '默认只通知根会话，避免主会话 + N 个子会话连发。' },
-      { key: 'summaryChars', label: '回复摘要长度', kind: 'number', min: 1, hint: '{reply} 纯文本化后的截断长度；也是触发模型摘要的阈值。' },
+      { key: 'includeSubagents', label: '包含子会话', kind: 'boolean', hint: '默认只通知根会话，避免主会话 + N 个子会话连发；审批卡片另有开关。' },
       { key: 'summarize', label: '用模型摘要回复', kind: 'boolean', hint: '回复超过「回复摘要长度」时调用宿主模型压成一句话；模型不可用、超时或空答案自动回退纯截断。' },
+      { key: 'summaryChars', label: '回复摘要长度', kind: 'number', min: 1, hint: '{reply} 纯文本化后的截断长度；也是触发模型摘要的阈值。' },
       { key: 'summaryProvider', label: '摘要 provider', kind: 'text', hint: '留空 = 跟随宿主 agentDefaultModel 当前选择。' },
       { key: 'summaryModel', label: '摘要 model', kind: 'text' },
       { key: 'summaryTimeoutMs', label: '摘要超时（毫秒）', kind: 'number', min: 200 },
-      { key: 'timeoutMs', label: '请求超时（毫秒）', kind: 'number', min: 100, hint: '单次 HTTP 超时；失败自动重试一次。' },
       { key: 'traceFile', label: '诊断轨迹文件', kind: 'text', hint: '可选 JSONL 路径，排障用；留空不记录。' },
+    ]
+
+    const RELAY_FIELDS = [
+      { key: 'relayUrl', label: 'relay 地址', kind: 'text', hint: 'QQ relay 的审批基地址，以 /approval 结尾，例如 https://notify.example.com/_qq/approval；支持 ${ENV}。审批卡片和提问卡片共用。' },
+      { key: 'sharedKey', label: '共享密钥', kind: 'secret', hint: '只写密钥，两张卡片共用；relay 没配 approval.key 时填它的 gotify.clientToken。' },
+      { key: 'cardPollWaitSeconds', label: '等点击的长轮询（秒）', kind: 'number', min: 1, max: 30, hint: 'relay 侧等待点击的时长；点击后通常 1 秒内恢复。' },
+      { key: 'cardTimeoutMs', label: '卡片请求超时（毫秒）', kind: 'number', min: 500, hint: '单次 relay HTTP 超时，审批卡片和提问卡片共用。' },
+    ]
+
+    const APPROVAL_CARD_FIELDS = [
+      { key: 'approvalCard', label: '启用 QQ 审批卡片', kind: 'boolean', hint: '把待审批请求镜像成 QQ 卡片，按钮点击即回答审批；关闭时完全不碰 approval/request。需要上面的 relay 地址与共享密钥。' },
+      { key: 'sendDelayMs', label: '发卡防抖（毫秒）', kind: 'number', min: 0, hint: '自动裁决落在这个窗口内就不出卡。' },
+      { key: 'approvalIncludeSubagents', label: '包含子会话的审批', kind: 'boolean', hint: '子代理会话发起的审批也镜像到 QQ；默认开。' },
+      { key: 'allowReceipt', label: '允许回执文案', kind: 'text', hint: '留空 = 点击后不发被动回执。' },
+      { key: 'denyReceipt', label: '拒绝回执文案', kind: 'text' },
+      { key: 'translateEnglish', label: '英文原因翻译成中文', kind: 'boolean', hint: '自动审批的英文原因先经宿主模型翻译，失败保留原文。' },
+      { key: 'translateTimeoutMs', label: '翻译预算（毫秒）', kind: 'number', min: 200 },
+      { key: 'translateProvider', label: '翻译 provider', kind: 'text', hint: '留空 = 宿主的 agentDefaultModel 当前选择。' },
+      { key: 'translateModel', label: '翻译 model', kind: 'text' },
+    ]
+
+    const QUESTION_CARD_FIELDS = [
+      { key: 'questionCard', label: '提问发成带选项按钮的 QQ 卡片', kind: 'boolean', hint: '单题单选的提问推成 QQ 卡片，每个选项一个按钮，点一下直接作答；多题/多选/自定义答案仍走网页。没有 relay 时自动回退文本通知。' },
+      { key: 'questionCardMaxOptions', label: '最多几个选项发按钮', kind: 'number', min: 1, max: 9, hint: '超过这个数量的选项列表回退文本通知；9 = 三行 QQ 键盘。' },
+      { key: 'questionCardReceipt', label: '点击后的回执', kind: 'text', hint: '留空 = 静默；支持 {label}，例如「✅ 已回答：{label}」。' },
     ]
 
     const REMOTE_FIELDS = [
@@ -2783,12 +2785,6 @@ window.__ModuleLoader__.load({
         }
       })()
       const approvalForm = ctx.configForms.get(APPROVAL_NS)
-      let approvalQqForm = null
-      try {
-        approvalQqForm = ctx.configForms.get(APPROVAL_QQ_NS) || null
-      } catch {
-        approvalQqForm = null
-      }
       const notifyForm = ctx.configForms.get(NOTIFY_NS)
       const remoteForm = ctx.configForms.get(REMOTE_NS)
       const retryForm = ctx.configForms.get(RETRY_NS)
@@ -2806,7 +2802,6 @@ window.__ModuleLoader__.load({
       }
       ctx.effect(() => () => {
         approvalForm.dispose()
-        if (approvalQqForm !== null) approvalQqForm.dispose()
         notifyForm.dispose()
         remoteForm.dispose()
         retryForm.dispose()
@@ -2818,16 +2813,26 @@ window.__ModuleLoader__.load({
         title: '无人值守审批门控',
         intro: '给 subagent／定时／cron 的审批请求设定应答窗口，超时按 fail-closed 落定。',
       })
-      const ApprovalQqRowPage = approvalQqForm === null ? null : RowPage({
-        form: approvalQqForm, fields: APPROVAL_QQ_FIELDS, ns: APPROVAL_QQ_NS, directMutate, describeSecrets,
-        title: 'QQ 审批卡片',
-        intro: '把待审批请求镜像成 QQ 卡片，按钮点击即回答审批；超时按无人值守门控的窗口自动拒绝。',
-      })
-      const NotifyRowPage = RowPage({
-        form: notifyForm, fields: NOTIFY_FIELDS, ns: NOTIFY_NS, directMutate, describeSecrets,
-        title: '会话通知',
-        intro: '会话结束、等待回答或等待授权时推送一条消息；出口是 Gotify 网关，多台设备共用一个 QQ 也能分清是谁。单题单选的「等待回答」可推成带选项按钮的 QQ 卡片。',
-      })
+      // One notification row now carries what used to be two: session pushes plus
+      // the QQ approval and question cards, all sharing one relay.
+      const NotifyRowPage = function NotifyPage() {
+        const section = (key, fields, title, intro) => h(Section, {
+          key, title, intro, fields, form: notifyForm, ns: NOTIFY_NS, directMutate, describeSecrets,
+        })
+        return h('div', { className: 'dsu-root' }, [
+          h('style', { key: 'style' }, STYLE),
+          section('delivery', NOTIFY_FIELDS, '出口与设备',
+            '会话结束、等待回答或等待授权时推送一条消息；出口是 Gotify 网关，多台设备共用一个 QQ 也能分清是谁。'),
+          section('turn', TURN_FIELDS, '会话通知',
+            '哪些结束原因要推送、去抖窗口和回复摘要；QQ 卡片把这些推送省成一次点击。'),
+          section('relay', RELAY_FIELDS, 'QQ relay 与卡片',
+            '审批卡片和提问卡片共用一套 relay 坐标与密钥；没配 relay 时两张卡片都不发，只留文本通知。'),
+          section('approval', APPROVAL_CARD_FIELDS, '审批卡片',
+            '把待审批请求镜像成 QQ 卡片，按钮点击即回答审批；超时按无人值守门控的窗口自动拒绝。'),
+          section('question', QUESTION_CARD_FIELDS, '提问卡片',
+            '单题单选的「等待回答」推成带选项按钮的 QQ 卡片，点一下直接作答。'),
+        ])
+      }
       const RemoteRowPage = RowPage({
         form: remoteForm, fields: REMOTE_FIELDS, ns: REMOTE_NS, directMutate, describeSecrets,
         title: '反向代理入口',
@@ -2889,17 +2894,12 @@ window.__ModuleLoader__.load({
 
       // Each component owns one page, keyed the way the Plugins page addresses a
       // row's configuration: `${bundle}#${rowId}`.
-      ctx.effect(() => ctx.configForms.whileServed([APPROVAL_NS, APPROVAL_QQ_NS, NOTIFY_NS, REMOTE_NS, RETRY_NS, MEMORY_NS, AGENTS_NS], (served) => {
+      ctx.effect(() => ctx.configForms.whileServed([APPROVAL_NS, NOTIFY_NS, REMOTE_NS, RETRY_NS, MEMORY_NS, AGENTS_NS], (served) => {
         const offs = []
         if (served.has(APPROVAL_NS)) {
           offs.push(ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
             name: 'plugins.row.config', key: `${BUNDLE}#${APPROVAL_NS}`,
           }, ApprovalRowPage)))
-        }
-        if (served.has(APPROVAL_QQ_NS) && ApprovalQqRowPage !== null) {
-          offs.push(ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
-            name: 'plugins.row.config', key: `${BUNDLE}#${APPROVAL_QQ_NS}`,
-          }, ApprovalQqRowPage)))
         }
         if (served.has(NOTIFY_NS)) {
           offs.push(ctx.slots.inject('plugins.row.config', () => ctx.slots.register({

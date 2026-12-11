@@ -1,166 +1,35 @@
-# dsh-utils — bundle layer for the utility components.
+# dsh-utils — bundle layer: one row per component, and nothing else.
 #
-# This package mounts no component of its own: it is the same shape as the
-# shipped experimental bundles. Every component is an independently published
-# package (a real dependency of this bundle), and this patch assembles them:
+# This package mounts no component of its own. Every component is an
+# independently published package (an exact-version dependency of this bundle);
+# this patch only wires the six rows together.
 #
-#   dsh-approval-policy  — unattended approval gate: subagent/scheduled/cron
-#                          approval requests wait a bounded window, then settle
-#                          with a fail-closed default instead of hanging forever.
-#   dsh-notify           — session notifications: a turn ending, a pending
-#                          approval, or a pending question is pushed through a
-#                          Gotify gateway, tagged with this device's name.
-#   utils-agents         — the one host component for skills and presets. It
-#                          parses each ~/.dsh/.agent-presets/<id>/ composition
-#                          and registers its rows as a real agent preset on the
-#                          registry's profile resolution base, serves
-#                          routes that list/toggle its skills, edit its
-#                          Markdown, and clone/fast-forward a Git repository
-#                          (public or private, via a Deploy Key) into it — and
-#                          it also owns recursive nested SKILL.md discovery plus
-#                          the model-facing skill visibility switches, merged
-#                          from the former utils-main and dsh-skill-panel rows.
-#   dsh-remote           — loopback reverse-proxy entry for an operator-owned
-#                          tunnel: rewrites Host/Origin/Referer to the loopback
-#                          authority, relays HTTP/SSE/WebSocket, and on a
-#                          desktop profile keeps the stock desktop UI while
-#                          answering the first 401 on GET / with the tokenized
-#                          URL the Host itself minted (the desktop shell never
-#                          prints one). Holds no credential and forges no cookie.
-#   dsh-retry            — bounded retry for upstream stream failures: when a
-#                          model stream ends with a configured message (default
-#                          the gateway's "upstream SSE stream failed"), the same
-#                          agent step is retried with exponential backoff
-#                          (3 extra attempts) instead of ending the turn.
-#   utils-ui             — the browser half shared by every row above: the
-#                          configuration page for each row and the utils-agents
-#                          sidebar panel. Its host half is an empty marker; the
-#                          client module scanner serves its client.js because
-#                          this row mounts the bare package name.
+# Row ids double as settings namespaces and stay stable: the plugin page keeps
+# addressing each row's configuration as `@xi4z/dsh-utils#<row id>`.
 #
-# Row ids double as settings namespaces and stay stable. The plugin page keeps
-# addressing each row's configuration as `@xi4z/dsh-utils#<row id>`, because
-# this bundle is the package that inserted the row.
+# No config lives here on purpose. Each component's Config schema owns its
+# defaults, and `config: {}` means "ship the schema defaults". A default copied
+# into this file only gains a second place to drift — it used to list 45 keys,
+# every one of them a schema default. Deviations belong in the profile's own
+# patch layer (`- id: <row id>` / `config:`) or in the plugin settings page.
+# test/config-surface.test.mjs fails if a value is copied back here, and checks
+# the README config tables against the same schemas.
 
 - insert:
     - id: dsh-approval-policy
       name: '@xi4z/dsh-utils-approval-policy'
       config: {}
-    - id: dsh-approval-qq
-      name: '@xi4z/dsh-utils-approval-qq'
-      config:
-        # 默认关闭：填好 relay 地址与共享密钥后再打开。
-        enabled: false
-        # relay 的审批基地址（HTTPS 反代到 relay 的 /approval 端点），
-        # 例如 https://notify.xiaz.work/_qq/approval。
-        relayUrl: ''
-        # relay 侧鉴权：relay 没配 approval.key 时复用 gotify.clientToken，这里填同一把。
-        sharedKey: ''
-        deviceLabel: ''
-        # 自动裁决（auto review / GUI 抢答）落在防抖窗口内时不出卡。
-        sendDelayMs: 1200
-        includeSubagents: true
     - id: dsh-notify
       name: '@xi4z/dsh-utils-notify'
-      config:
-        # 留空 = 内置默认。下面只列出最常改的几项，完整字段见 README。
-        #
-        # 出口：Gotify 网关。网关地址可写 '${VAR}'（投递前展开）；token 是只写密钥，
-        # 只认字面量，不做 ${ENV} 插值。想把 token 放在环境变量里，用 targets[].tokenEnv：
-        #   targets:
-        #     - name: qq-home
-        #       url: 'https://notify.example.com'
-        #       tokenEnv: DSH_GOTIFY_TOKEN
-        transport: gotify
-        # token 从 Gotify 直接复制；全角标点（。）、大写前缀或漏掉的点会在投递前自动纠正。
-        # 先只记日志：确认能收到再改成 false（或在 profile patch 里覆盖）。
-        dryRun: true
-        # 设备名留空 = 自动取主机名；deviceLabel 是渲染到 {device} 的显示名。
-        deviceName: ''
-        deviceLabel: ''
-        notifyOnReasons:
-          - completed
-          - error
-          - aborted
-        notifyOnApproval: true
-        notifyOnQuestion: true
+      config: {}
     - id: utils-agents
       name: '@xi4z/dsh-utils-utils-agents'
-      config:
-        # 单文件读写上限（字节）。AGENTS.md 本质上也是提示词，别放太大。
-        maxBytes: 524288
-        # 额外的预设根目录；每个子目录是一个预设。
-        presetDirs: []
-        # 额外的共享预设来源（技能仓库）；读取其 .dsh 下的预设，供面板同步。
-        presetSourceDirs: []
-        # 保留为原生的预设 id；其余原生声明可导入成目录预设并发布到共享仓库。
-        builtinPresets:
-          - standard
-          - ptc
-          - minimal
-          - creator
-        # 全局 / 项目 AGENTS.md 视图的额外文件与递归扫描。
-        extraAgentsFiles: []
-        scanNestedAgents: false
-        nestedDepth: 3
-        # 新预设技能仓库的默认值：留空，不在发布物里写死某个人的仓库地址。
-        defaultRepoUrl: ''
-        defaultBranch: 'main'
-        # 嵌套 SKILL.md 递归发现（原 utils-main 行）。
-        minDepth: 2
-        maxDepth: 8
-        watch: true
-        includeProjectRoots: true
-        includeUserRoots: true
-        extraRoots: []
-        ignoreDirs:
-          - .system
-          - node_modules
-          - .git
-        # 模型技能目录里隐藏的技能名（原 dsh-skill-panel 行）；仍可手动加载。
-        disabledSkills: []
-        # 面板顶部的版本检查：定时查询 npm 上 @xi4z/dsh-utils 的 latest。
-        # 手动「检查更新」按钮不受间隔限制；改镜像时把 updateRegistry 换掉。
-        updateCheck: true
-        updateCheckIntervalHours: 6
-        updateRegistry: 'https://registry.npmjs.org'
-        # 查到新版本就后台 pnpm add；装完要重启 dsh web。link:/file: 安装自动跳过。
-        updateAutoInstall: true
+      config: {}
     - id: dsh-remote
       name: '@xi4z/dsh-utils-remote'
-      config:
-        # 默认关闭：这是给「自备隧道」用的入口，先填 publicUrl 再打开。
-        enabled: false
-        # 隧道转发到本机这个端口；代理自己只监听回环。
-        listenHost: 127.0.0.1
-        listenPort: 3079
-        # 公网 HTTPS 根地址，如 https://dsh.example.com/。
-        # desktop profile 首次未登录时会 302 到宿主自己签发的带 token 地址。
-        publicUrl: ''
-        # auto：desktop 走 preserve-desktop-ui（原版桌面界面 + 宿主自举鉴权），
-        # web 走 passthrough（你自己用启动行打印的 token 地址登录）。
-        strategy: auto
-        autoBootstrap: true
-        # 直接访问宿主端口（不走代理）时的自动登录：没有 cookie 就用宿主自己的
-        # launch token 换一张宿主签发的 cookie，启动时打印的 ?token= 地址因此可省。
-        # 与 enabled 无关：代理关着它也照常工作。
-        autoSignIn: true
-        signInMaxPerMinute: 30
-        # 非回环监听是非默认行为，确有必要才打开。
-        allowRemoteListen: false
-        bootstrapMaxPerMinute: 6
-        # 把宿主刚签发的 dsh-auth-* cookie 回显到日志（它是一枚活的会话凭据，
-        # 只写本机日志；默认关闭，排障时才打开）。
-        logAuthCookie: false
-    # 上游流失败的有界兜底重试：官方 llm-retry 先按 provider 策略跑，这里只补
-    # 命中配置文本的那一段（默认 upstream SSE stream）。
+      config: {}
     - id: dsh-retry
       name: '@xi4z/dsh-utils-retry'
       config: {}
-    # 基础记忆（basic-memory，行 dsh-memory）自 2.0.0 起移出发布链：不再挂载、
-    # 不再随发布列车发布（源码与单测保留在 packages/memory，版本号仍跟 bundle 一致）；
-    # 恢复时把挂载行加回这里，并按 README「移出发布链」一节恢复发布链配置。
-    # 跨机会话面板（unified-panel）暂时移出发布链，源码保留在 packages/unified-panel；
-    # 恢复时把它的挂载行加回这里并重新发布。
     - id: utils-ui
       name: '@xi4z/dsh-utils-ui'

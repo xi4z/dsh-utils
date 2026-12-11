@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Session notifications",
-    "description": "Pushes a fixed-format, device-tagged message through a Gotify gateway when a turn ends or the agent is blocked on an approval or a question, with a fixed '[DSH] device · folder · session · status' title, a markdown body whose reply is condensed by the host model when long, and a 'jump to session' text hyperlink."
+    "title": "Notifications and QQ cards",
+    "description": "Pushes a fixed-format, device-tagged message through a Gotify gateway when a turn ends or the agent is blocked on an approval or a question, mirrors pending approvals to a QQ card with allow/deny buttons, and turns a single-select question into a QQ card with one button per option. Both cards share one relay URL and write-only key."
   }
 }

@@ -30,7 +30,6 @@ const BUNDLE = '@xi4z/dsh-utils'
 /** Directory, package name and Loader row id of every component. */
 const COMPONENTS = [
   { dir: 'approval-policy', name: `${BUNDLE}-approval-policy`, row: 'dsh-approval-policy', client: false },
-  { dir: 'approval-qq', name: `${BUNDLE}-approval-qq`, row: 'dsh-approval-qq', client: false },
   { dir: 'notify', name: `${BUNDLE}-notify`, row: 'dsh-notify', client: false },
   { dir: 'remote', name: `${BUNDLE}-remote`, row: 'dsh-remote', client: false },
   { dir: 'retry', name: `${BUNDLE}-retry`, row: 'dsh-retry', client: false },

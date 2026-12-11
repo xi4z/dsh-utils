@@ -1,86 +1,37 @@
-import type { Context } from '@deepseek-ai/cordis';
-import z from '@deepseek-ai/schemastery';
-import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval/types';
-export declare const name = "dsh-approval-qq";
 /**
- * Service name other dsh-utils components read to reuse this row's relay
- * coordinates. `dsh-notify` falls back to it for question cards, so the
- * write-only shared key is configured once.
+ * What an approval settles to. Mirrors the host's `ApprovalOutcome` instead of
+ * importing it: this package stays free of the host approval package, and the
+ * literals are the contract either way.
  */
-export declare const RELAY_SERVICE = "utilsApprovalRelay";
-/** Live relay coordinates exposed through {@link RELAY_SERVICE}. */
-export interface ApprovalRelayInfo {
-    relayUrl: string;
-    sharedKey: string;
+export type ApprovalOutcome = 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable';
+/** The approval-card slice of a row config, already unwrapped from volatile refs. */
+export interface ApprovalRawConfig {
+    readonly approvalCard?: boolean;
+    readonly relayUrl?: string;
+    readonly sharedKey?: string;
+    readonly deviceLabel?: string;
+    readonly sendDelayMs?: number;
+    readonly cardPollWaitSeconds?: number;
+    readonly cardTimeoutMs?: number;
+    readonly approvalIncludeSubagents?: boolean;
+    readonly dryRun?: boolean;
+    readonly allowReceipt?: string;
+    readonly denyReceipt?: string;
+    readonly translateEnglish?: boolean;
+    readonly translateTimeoutMs?: number;
+    readonly translateProvider?: string;
+    readonly translateModel?: string;
 }
-/** Settings-page schema. Every key is volatile: reads are live on each request. */
-export declare const Config: z<Schemastery.ObjectS<NoInfer<{
-    enabled: z<boolean, boolean, "volatile-defined">;
-    relayUrl: z<string, string, "volatile-defined">;
-    sharedKey: z<string, string, "volatile-defined">;
-    deviceLabel: z<string, string, "volatile-defined">;
-    sendDelayMs: z<number, number, "volatile-defined">;
-    pollWaitSeconds: z<number, number, "volatile-defined">;
-    timeoutMs: z<number, number, "volatile-defined">;
-    includeSubagents: z<boolean, boolean, "volatile-defined">;
-    dryRun: z<boolean, boolean, "volatile-defined">;
-    allowReceipt: z<string, string, "volatile-defined">;
-    denyReceipt: z<string, string, "volatile-defined">;
-    translateEnglish: z<boolean, boolean, "volatile-defined">;
-    translateTimeoutMs: z<number, number, "volatile-defined">;
-    translateProvider: z<string, string, "volatile-defined">;
-    translateModel: z<string, string, "volatile-defined">;
-}>>, Schemastery.ObjectT<NoInfer<{
-    enabled: z<boolean, boolean, "volatile-defined">;
-    relayUrl: z<string, string, "volatile-defined">;
-    sharedKey: z<string, string, "volatile-defined">;
-    deviceLabel: z<string, string, "volatile-defined">;
-    sendDelayMs: z<number, number, "volatile-defined">;
-    pollWaitSeconds: z<number, number, "volatile-defined">;
-    timeoutMs: z<number, number, "volatile-defined">;
-    includeSubagents: z<boolean, boolean, "volatile-defined">;
-    dryRun: z<boolean, boolean, "volatile-defined">;
-    allowReceipt: z<string, string, "volatile-defined">;
-    denyReceipt: z<string, string, "volatile-defined">;
-    translateEnglish: z<boolean, boolean, "volatile-defined">;
-    translateTimeoutMs: z<number, number, "volatile-defined">;
-    translateProvider: z<string, string, "volatile-defined">;
-    translateModel: z<string, string, "volatile-defined">;
-}>>, "plain">;
-/** Volatile Config fields arrive as live references; .get() snapshots. */
-interface VolatileRef<T> {
-    get(): T;
-}
-/** One setting as the Loader supplies it: a live reference, or a plain value in tests. */
-type MaybeRef<T> = T | VolatileRef<T>;
-/** The runtime shape apply receives (every field volatile, every field optional). */
-export interface ApprovalQqConfig {
-    readonly enabled?: MaybeRef<boolean>;
-    readonly relayUrl?: MaybeRef<string>;
-    readonly sharedKey?: MaybeRef<string>;
-    readonly deviceLabel?: MaybeRef<string>;
-    readonly sendDelayMs?: MaybeRef<number>;
-    readonly pollWaitSeconds?: MaybeRef<number>;
-    readonly timeoutMs?: MaybeRef<number>;
-    readonly includeSubagents?: MaybeRef<boolean>;
-    readonly dryRun?: MaybeRef<boolean>;
-    readonly allowReceipt?: MaybeRef<string>;
-    readonly denyReceipt?: MaybeRef<string>;
-    readonly translateEnglish?: MaybeRef<boolean>;
-    readonly translateTimeoutMs?: MaybeRef<number>;
-    readonly translateProvider?: MaybeRef<string>;
-    readonly translateModel?: MaybeRef<string>;
-}
-/** Normalized options with every default applied. */
-export interface ResolvedOptions {
-    enabled: boolean;
+/** Normalized approval-card options with every default applied. */
+export interface ApprovalOptions {
+    approvalCard: boolean;
     relayUrl: string;
     sharedKey: string;
     deviceLabel: string;
     sendDelayMs: number;
-    pollWaitSeconds: number;
-    timeoutMs: number;
-    includeSubagents: boolean;
+    cardPollWaitSeconds: number;
+    cardTimeoutMs: number;
+    approvalIncludeSubagents: boolean;
     dryRun: boolean;
     allowReceipt: string;
     denyReceipt: string;
@@ -140,8 +91,8 @@ export interface ApprovalRequestLike {
 }
 /** Expand name / name-with-fallback environment references in a setting. */
 export declare function expandEnv(value: unknown): string;
-/** Resolve the live config into one concrete option set. */
-export declare function resolveOptions(config: ApprovalQqConfig | undefined): ResolvedOptions;
+/** Resolve the approval-card fields into one concrete option set. */
+export declare function resolveApprovalOptions(config: ApprovalRawConfig | undefined): ApprovalOptions;
 /** Human-readable remaining time for the countdown line. */
 export declare function formatDuration(ms: number): string;
 /** One deadline line: countdown plus the wall-clock deadline. */
@@ -210,9 +161,9 @@ export declare function createRelayClient(options: {
 export declare function randomAskId(): string;
 /** What an answerer needs; everything injectable so the race is unit-testable. */
 export interface AnswererDeps {
-    config: () => ResolvedOptions;
+    config: () => ApprovalOptions;
     policyInfo?: () => ApprovalPolicyInfo | undefined;
-    relay: (cfg: ResolvedOptions) => RelayClient | undefined;
+    relay: (cfg: ApprovalOptions) => RelayClient | undefined;
     now?: () => number;
     sleep?: (ms: number) => Promise<void>;
     randomId?: () => string;
@@ -236,10 +187,4 @@ export declare function gateWithdrawal(signal: AbortSignal | undefined): GateWit
  * race downstream / click / abort -> settle the relay accordingly.
  */
 export declare function createAnswerer(deps: AnswererDeps): (request: ApprovalRequestLike, next: () => Promise<ApprovalOutcome>) => Promise<ApprovalOutcome>;
-/**
- * Activate the component.
- * @param ctx - host Cordis context.
- * @param config - row config; volatile fields arrive as live references.
- */
-export declare function apply(ctx: Context, config?: ApprovalQqConfig): void;
 export {};

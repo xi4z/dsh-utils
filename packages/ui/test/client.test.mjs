@@ -128,8 +128,16 @@ function findByText(tree, text) {
   return element
 }
 
-function clickSave(tree) {
-  const buttons = collect(tree, (node) => node.type === 'button' && textOf(node).includes('保存'))
+/** The section element whose own heading is exactly `title`. */
+function sectionOf(tree, title) {
+  return collect(tree, (node) => node.type === 'section'
+    && collect(node, (child) => child.type === 'h4').some((heading) => textOf(heading).trim() === title))[0]
+}
+
+function clickSave(tree, section) {
+  const scope = section === undefined ? tree : sectionOf(tree, section)
+  assert.ok(scope, `section "${section}" is rendered`)
+  const buttons = collect(scope, (node) => node.type === 'button' && textOf(node).includes('保存'))
   assert.ok(buttons.length > 0, 'a save button is rendered')
   return buttons[0].props.onClick()
 }
@@ -234,11 +242,21 @@ const NOTIFY_VALUE = {
   notifyOnQuestion: true,
   questionDelayMs: 2500,
   questionCard: true,
-  questionCardRelayUrl: '',
   questionCardMaxOptions: 6,
-  questionCardPollWaitSeconds: 25,
-  questionCardTimeoutMs: 10000,
   questionCardReceipt: '',
+  relayUrl: '',
+  sharedKey: '',
+  approvalCard: false,
+  sendDelayMs: 1200,
+  approvalIncludeSubagents: true,
+  allowReceipt: '',
+  denyReceipt: '',
+  translateEnglish: true,
+  translateTimeoutMs: 4000,
+  translateProvider: '',
+  translateModel: '',
+  cardPollWaitSeconds: 25,
+  cardTimeoutMs: 10000,
   approvalDelayMs: 3000,
   includeSubagents: false,
   summaryChars: 120,
@@ -250,7 +268,7 @@ const NOTIFY_VALUE = {
   traceFile: '',
 }
 
-function fakeCtx({ served = ['dsh-approval-policy', 'dsh-approval-qq', 'dsh-notify', 'dsh-remote', 'dsh-retry', 'utils-agents'], agentsValue, approvalValue, approvalQqValue, notifyValue, remoteValue, retryOptions, agentsOptions, approvalOptions, approvalQqOptions, notifyOptions, remoteOptions, skillOptions, panelOptions, workbenchOptions, remote } = {}) {
+function fakeCtx({ served = ['dsh-approval-policy', 'dsh-notify', 'dsh-remote', 'dsh-retry', 'utils-agents'], agentsValue, approvalValue, notifyValue, remoteValue, retryOptions, agentsOptions, approvalOptions, notifyOptions, remoteOptions, skillOptions, panelOptions, workbenchOptions, remote } = {}) {
   const agentsForm = fakeForm(agentsValue ?? {
     minDepth: 1,
     maxDepth: 8,
@@ -281,23 +299,6 @@ function fakeCtx({ served = ['dsh-approval-policy', 'dsh-approval-qq', 'dsh-noti
     defaultPermissionPreset: 'auto',
     autoReviewContent: true,
   }, approvalOptions)
-  const approvalQqForm = fakeForm(approvalQqValue ?? {
-    enabled: false,
-    relayUrl: '',
-    sharedKey: '',
-    deviceLabel: '',
-    sendDelayMs: 1200,
-    pollWaitSeconds: 25,
-    timeoutMs: 10000,
-    includeSubagents: true,
-    dryRun: false,
-    allowReceipt: '',
-    denyReceipt: '',
-    translateEnglish: true,
-    translateTimeoutMs: 4000,
-    translateProvider: '',
-    translateModel: '',
-  }, approvalQqOptions)
   const notifyForm = fakeForm(notifyValue === undefined ? { ...NOTIFY_VALUE } : notifyValue, notifyOptions)
   const remoteForm = fakeForm(remoteValue ?? {
     enabled: false,
@@ -328,7 +329,6 @@ function fakeCtx({ served = ['dsh-approval-policy', 'dsh-approval-qq', 'dsh-noti
     configForms: {
       get: (namespace) => {
         if (namespace === 'utils-agents') return agentsForm
-        if (namespace === 'dsh-approval-qq') return approvalQqForm
         if (namespace === 'dsh-notify') return notifyForm
         if (namespace === 'dsh-remote') return remoteForm
         if (namespace === 'dsh-retry') return retryForm
@@ -363,7 +363,7 @@ function fakeCtx({ served = ['dsh-approval-policy', 'dsh-approval-qq', 'dsh-noti
     },
   }
   // The former skills / skill-panel / utils-agents forms are one namespace now.
-  return { ctx, agentsForm, skillForm: agentsForm, panelForm: agentsForm, workbenchForm: agentsForm, approvalForm, approvalQqForm, notifyForm, remoteForm, retryForm, registrations, tabTypes, effects }
+  return { ctx, agentsForm, skillForm: agentsForm, panelForm: agentsForm, workbenchForm: agentsForm, approvalForm, notifyForm, remoteForm, retryForm, registrations, tabTypes, effects }
 }
 /** Load the browser half and mount it against the fake host. */
 async function mountClient(options) {
@@ -405,7 +405,6 @@ test('the client half registers one configuration page per mounted row', async (
     .sort()
   assert.deepEqual(keys, [
     'plugins.row.config:@xi4z/dsh-utils#dsh-approval-policy',
-    'plugins.row.config:@xi4z/dsh-utils#dsh-approval-qq',
     'plugins.row.config:@xi4z/dsh-utils#dsh-notify',
     'plugins.row.config:@xi4z/dsh-utils#dsh-remote',
     'plugins.row.config:@xi4z/dsh-utils#dsh-retry',
@@ -413,29 +412,31 @@ test('the client half registers one configuration page per mounted row', async (
   ])
 })
 
-test('QQ approval page: relay settings and the write-only shared key are editable', async () => {
+test('notify page: the relay settings and the write-only shared key live on the merged page', async () => {
   const remote = {
     settings: {
       describe: async () => ({
         ok: true,
-        value: { namespaces: [{ ns: 'dsh-approval-qq', secrets: [{ path: ['sharedKey'], set: false }] }] },
+        value: { namespaces: [{ ns: 'dsh-notify', secrets: [{ path: ['sharedKey'], set: false }] }] },
       }),
     },
   }
-  const { registrations, approvalQqForm } = await mountClient({ served: ['dsh-approval-qq'], remote })
-  const page = registrations.find(({ options }) => options.key === '@xi4z/dsh-utils#dsh-approval-qq').component
-  assert.ok(page, 'the QQ approval page is registered')
+  const { registrations, notifyForm } = await mountClient({ served: ['dsh-notify'], remote })
+  const page = registrations.find(({ options }) => options.key === '@xi4z/dsh-utils#dsh-notify').component
+  assert.ok(page, 'the notify page is registered')
 
   let tree = render(createElement(page, {}))
   tree = await settle(page, {})
-  assert.match(textOf(tree), /QQ 审批卡片/)
-  assert.equal(fieldControl(tree, 'relay 审批地址').props.value, '')
+  assert.match(textOf(tree), /QQ relay 与卡片/)
+  assert.match(textOf(tree), /审批卡片/)
+  assert.match(textOf(tree), /提问卡片/)
+  assert.equal(fieldControl(tree, 'relay 地址').props.value, '')
   assert.match(textOf(tree), /当前未设置密钥/)
 
-  fieldControl(tree, 'relay 审批地址').props.onChange({ target: { value: 'https://relay.test/_qq/approval' } })
+  fieldControl(tree, 'relay 地址').props.onChange({ target: { value: 'https://relay.test/_qq/approval' } })
   tree = render(createElement(page, {}))
-  await clickSave(tree)
-  assert.deepEqual(approvalQqForm.calls[0].ops, [{ op: 'set', path: ['relayUrl'], value: 'https://relay.test/_qq/approval' }])
+  await clickSave(tree, 'QQ relay 与卡片')
+  assert.deepEqual(notifyForm.calls[0].ops, [{ op: 'set', path: ['relayUrl'], value: 'https://relay.test/_qq/approval' }])
 })
 
 test('remote page: fixed listen port, public URL and the tunnel switches are editable', async () => {
@@ -718,7 +719,7 @@ test('notify page: reasons are a checkbox set stored in canonical order', async 
   tree = render(createElement(page, {}))
   checkbox(tree, '被阻塞').props.onChange({ target: { checked: true } })
   tree = render(createElement(page, {}))
-  await clickSave(tree)
+  await clickSave(tree, '会话通知')
 
   assert.deepEqual(notifyForm.calls[0].ops, [
     { op: 'set', path: ['notifyOnReasons'], value: ['completed', 'aborted', 'blocked'] },
@@ -787,20 +788,17 @@ test('notify page: the dry-run switch and the text fields save as typed', async 
   ])
 })
 
-test('notify page: the question-card switch and relay URL save as typed', async () => {
+test('notify page: the question-card switch saves in its own section', async () => {
   const { registrations, notifyForm } = await mountClient()
   const page = registrations.find(({ options }) => options.key === '@xi4z/dsh-utils#dsh-notify').component
 
   let tree = render(createElement(page, {}))
   checkbox(tree, '提问发成带选项按钮的 QQ 卡片').props.onChange({ target: { checked: false } })
   tree = render(createElement(page, {}))
-  fieldControl(tree, '提问卡片 relay 地址').props.onChange({ target: { value: 'https://relay.example/approval' } })
-  tree = render(createElement(page, {}))
-  await clickSave(tree)
+  await clickSave(tree, '提问卡片')
 
   assert.deepEqual(notifyForm.calls[0].ops, [
     { op: 'set', path: ['questionCard'], value: false },
-    { op: 'set', path: ['questionCardRelayUrl'], value: 'https://relay.example/approval' },
   ])
 })
 
@@ -938,7 +936,7 @@ test('notify page: a refused write names the section and the field the Host poin
   tree = render(createElement(page, {}))
 
   const text = textOf(tree)
-  assert.match(text, /「会话通知」保存失败：宿主拒绝了这次修改/)
+  assert.match(text, /「出口与设备」保存失败：宿主拒绝了这次修改/)
   assert.match(text, /出错位置：字段「默认优先级」（gotifyPriority）/)
   assert.match(text, /Config field "gotifyPriority" is not volatile/)
 
@@ -963,7 +961,7 @@ test('configuration page: a refusal without a reason still names the fields and 
   tree = render(createElement(page, {}))
 
   const text = textOf(tree)
-  assert.match(text, /「会话通知」保存失败：宿主拒绝了这次修改/)
+  assert.match(text, /「出口与设备」保存失败：宿主拒绝了这次修改/)
   assert.match(text, /涉及的字段：「默认优先级」（gotifyPriority）/)
   assert.match(text, /dsh-notify 是否激活/)
 

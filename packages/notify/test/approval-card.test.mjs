@@ -6,24 +6,23 @@ import {
   formatDuration,
   gateWithdrawal,
   renderApprovalCard,
-  resolveOptions,
+  resolveApprovalOptions,
   commandOf,
   createRelayClient,
-  apply,
-  Config,
-} from '../lib/index.js'
+} from '../lib/approval-card.js'
+import { apply, Config } from '../lib/index.js'
 import { needsTranslation, translateToChinese } from '../lib/translate.js'
 
 function options(overrides = {}) {
   return {
-    enabled: true,
+    approvalCard: true,
     relayUrl: 'https://relay.test/_qq/approval',
     sharedKey: 'secret',
     deviceLabel: '随身本',
     sendDelayMs: 1200,
-    pollWaitSeconds: 25,
-    timeoutMs: 10000,
-    includeSubagents: true,
+    cardPollWaitSeconds: 25,
+    cardTimeoutMs: 10000,
+    approvalIncludeSubagents: true,
     dryRun: false,
     allowReceipt: 'ALLOWED',
     denyReceipt: 'DENIED',
@@ -118,10 +117,10 @@ test('formatDuration rounds to seconds, minutes, hours', () => {
   assert.equal(formatDuration(7_200_000), '2 小时')
 })
 
-test('resolveOptions normalizes relay URL and keeps the shared key literal', () => {
+test('resolveApprovalOptions normalizes the relay URL and keeps the shared key literal', () => {
   process.env.APPROVAL_TEST_KEY = 'from-env'
-  const resolved = resolveOptions({
-    enabled: true,
+  const resolved = resolveApprovalOptions({
+    approvalCard: true,
     relayUrl: 'https://relay.test/_qq',
     sharedKey: 'explicit-key',
     sendDelayMs: 500,
@@ -133,7 +132,7 @@ test('resolveOptions normalizes relay URL and keeps the shared key literal', () 
   delete process.env.APPROVAL_TEST_KEY
 })
 
-test('sharedKey is a write-only secret in the settings schema', () => {
+test('sharedKey is a write-only secret in the merged settings schema', () => {
   const json = Config.toJSON()
   const refs = Object.values(json.refs ?? {})
   const field = refs.find((ref) => typeof ref?.meta?.description === 'string' && ref.meta.description.startsWith('Shared key'))
@@ -181,7 +180,7 @@ test('answerer: a request withdrawn during the debounce sends no card', async ()
 
 test('answerer: disabled or missing relay credentials delegate untouched', async () => {
   const relay = fakeRelay()
-  const disabled = createAnswerer(deps(relay, { options: { enabled: false } }))
+  const disabled = createAnswerer(deps(relay, { options: { approvalCard: false } }))
   assert.equal(await disabled(request(), async () => 'unavailable'), 'unavailable')
   assert.equal(relay.calls.create.length, 0)
 
@@ -191,7 +190,7 @@ test('answerer: disabled or missing relay credentials delegate untouched', async
 
 test('answerer: subagents can be excluded', async () => {
   const relay = fakeRelay()
-  const answerer = createAnswerer(deps(relay, { options: { includeSubagents: false } }))
+  const answerer = createAnswerer(deps(relay, { options: { approvalIncludeSubagents: false } }))
   const subagent = request({
     agent: { id: 's', session: { header: { origin: 'subagent' }, events: [] } },
   })
@@ -381,7 +380,7 @@ test('relay client: a non-2xx response throws with the status', async () => {
   await assert.rejects(() => client.settle('a', { outcome: 'ignored' }), /relay HTTP 500/)
 })
 
-test('apply registers one prepended approval/request listener', () => {
+test('apply registers one prepended approval/request answerer', () => {
   const listeners = []
   const ctx = {
     logger: { info() {}, warn() {} },
@@ -396,10 +395,10 @@ test('apply registers one prepended approval/request listener', () => {
       return undefined
     },
   }
-  apply(ctx, { enabled: false })
-  assert.equal(listeners.length, 1)
-  assert.equal(listeners[0].name, 'approval/request')
-  assert.equal(listeners[0].opts.prepend, true)
+  apply(ctx, { approvalCard: false })
+  const approvals = listeners.filter(({ name }) => name === 'approval/request')
+  assert.equal(approvals.length, 1, 'one approval/request listener')
+  assert.equal(approvals[0].opts.prepend, true)
 })
 
 test('answerer: empty receipts send no callback', async () => {

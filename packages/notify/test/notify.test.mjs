@@ -1238,9 +1238,7 @@ test('a single-select question is answered from the card with no text push', asy
   const relay = await startRelayMock('1')
   t.after(() => text.close())
   t.after(() => relay.close())
-  const ctx = fakeContext([], {
-    utilsApprovalRelay: { relayInfo: () => ({ relayUrl: `http://127.0.0.1:${relay.port}`, sharedKey: 'shared' }) },
-  })
+  const ctx = fakeContext([])
   apply(ctx, {
     enabled: true,
     transport: 'onebot',
@@ -1250,6 +1248,8 @@ test('a single-select question is answered from the card with no text push', asy
     questionDelayMs: 30,
     dryRun: false,
     timeoutMs: 3000,
+    relayUrl: `http://127.0.0.1:${relay.port}/approval`,
+    sharedKey: 'shared',
   })
   const session = { id: 's-q1', header: { cwd: '/root/core' } }
   const questions = [{ id: 'q1', question: '选哪个？', options: [{ label: 'A' }, { label: 'B' }] }]
@@ -1282,9 +1282,7 @@ test('a multi-question request is not carded and keeps the text push', async (t)
   const relay = await startRelayMock()
   t.after(() => text.close())
   t.after(() => relay.close())
-  const ctx = fakeContext([], {
-    utilsApprovalRelay: { relayInfo: () => ({ relayUrl: `http://127.0.0.1:${relay.port}`, sharedKey: 'shared' }) },
-  })
+  const ctx = fakeContext([])
   apply(ctx, {
     enabled: true,
     transport: 'onebot',
@@ -1294,6 +1292,8 @@ test('a multi-question request is not carded and keeps the text push', async (t)
     questionDelayMs: 30,
     dryRun: false,
     timeoutMs: 3000,
+    relayUrl: `http://127.0.0.1:${relay.port}/approval`,
+    sharedKey: 'shared',
   })
   const session = { id: 's-q2', header: { cwd: '/root/core' } }
   const questions = [

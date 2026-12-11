@@ -14,7 +14,7 @@
  * enhancement and must never prevent the component (or the approval card) from
  * loading when that package is not resolvable.
  *
- * @module dsh-utils/approval-qq/translate
+ * @module dsh-utils/notify/translate
  */
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm';
 /** Minimal \`ctx.llm\` slice used here. */

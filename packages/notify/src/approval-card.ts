@@ -1,109 +1,70 @@
 /**
- * dsh-utils approval-qq component: mirror a pending approval to QQ as a
- * markdown card with two inline-keyboard buttons, and answer the host's
- * approval waterfall from the click.
+ * QQ approval cards for `dsh-notify`.
  *
- * Division of labour (see the bundle README):
+ * A pending approval is mirrored to QQ as a markdown card with two inline
+ * keyboard buttons; a click answers the host's approval waterfall. This module
+ * owns the APPROVAL semantics: which request is mirrored, how the card reads,
+ * the race against the Web GUI, and what gets settled back into the waterfall.
+ * It holds no bot credential.
  *
- * - This component owns the APPROVAL semantics: which request is mirrored,
- *   how the card reads, the race against the Web GUI, and what gets settled
- *   back into the waterfall. It holds no bot credential.
- * - The relay (gotify-qq-relay with its approval listener) owns the QQ edge:
- *   sending the card, receiving INTERACTION_CREATE, acking inside 3s, storing
- *   the click, and sending the passive receipt. It never decides an approval.
+ * The relay (gotify-qq-relay with its approval listener) owns the QQ edge:
+ * sending the card, receiving INTERACTION_CREATE, acking inside 3s, storing the
+ * click, and sending the passive receipt. It never decides an approval.
  *
  * There is deliberately no TTL here. The only deadline is the unattended
- * gate's own window (approval-policy windowSeconds), which this component
- * reads through the approvalPolicyInfo service and echoes on the card:
- * "N seconds left, then auto-reject". When that window expires the gate
- * withdraws the request (its prompt abort), so this component closes the card
- * silently and later clicks do nothing. The reverse direction uses the same
- * service: a click calls `withdraw`, which ends the prompts still open on the
- * other surfaces (the Web GUI card and its "awaiting approval" badge).
+ * gate's own window (approval-policy windowSeconds), which this module reads
+ * through the approvalPolicyInfo service and echoes on the card: "N seconds
+ * left, then auto-reject". When that window expires the gate withdraws the
+ * request (its prompt abort), so this module closes the card silently and later
+ * clicks do nothing. The reverse direction uses the same service: a click calls
+ * `withdraw`, which ends the prompts still open on the other surfaces (the Web
+ * GUI card and its "awaiting approval" badge).
  *
  * The card is sent only after a short debounce: an auto-review decision inside
  * that window means no human is needed, so no card is sent at all.
  *
- * @module dsh-utils/approval-qq
+ * @module dsh-utils/notify/approval-card
  */
 import { hostname } from 'node:os'
 import { randomBytes } from 'node:crypto'
-import type { Context } from '@deepseek-ai/cordis'
-import z from '@deepseek-ai/schemastery'
-import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval/types'
 import { needsTranslation, translateToChinese, type LlmRuntime, type ModelRoute } from './translate.js'
 
-export const name = 'dsh-approval-qq'
-
 /**
- * Service name other dsh-utils components read to reuse this row's relay
- * coordinates. `dsh-notify` falls back to it for question cards, so the
- * write-only shared key is configured once.
+ * What an approval settles to. Mirrors the host's `ApprovalOutcome` instead of
+ * importing it: this package stays free of the host approval package, and the
+ * literals are the contract either way.
  */
-export const RELAY_SERVICE = 'utilsApprovalRelay'
+export type ApprovalOutcome = 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'
 
-/** Live relay coordinates exposed through {@link RELAY_SERVICE}. */
-export interface ApprovalRelayInfo {
-  relayUrl: string
-  sharedKey: string
+/** The approval-card slice of a row config, already unwrapped from volatile refs. */
+export interface ApprovalRawConfig {
+  readonly approvalCard?: boolean
+  readonly relayUrl?: string
+  readonly sharedKey?: string
+  readonly deviceLabel?: string
+  readonly sendDelayMs?: number
+  readonly cardPollWaitSeconds?: number
+  readonly cardTimeoutMs?: number
+  readonly approvalIncludeSubagents?: boolean
+  readonly dryRun?: boolean
+  readonly allowReceipt?: string
+  readonly denyReceipt?: string
+  readonly translateEnglish?: boolean
+  readonly translateTimeoutMs?: number
+  readonly translateProvider?: string
+  readonly translateModel?: string
 }
 
-/** Settings-page schema. Every key is volatile: reads are live on each request. */
-export const Config = z.object({
-  enabled: z.boolean().default(false).description('Mirror approvals to QQ. Off means the waterfall is untouched.').volatile(),
-  relayUrl: z.string().default('').description('Relay approval base URL, ending in /approval; supports ENV references.').volatile(),
-  sharedKey: z.string().default('').role('secret').description('Shared key for the relay approval endpoints. Write-only secret: editable in settings, never returned to the browser; configure it explicitly.').volatile(),
-  deviceLabel: z.string().default('').description('Human-readable device name shown on the card; empty = hostname.').volatile(),
-  sendDelayMs: z.natural().default(1200).description('Debounce before sending: an auto-decision inside it sends no card.').volatile(),
-  pollWaitSeconds: z.natural().min(1).max(30).default(25).description('Long-poll window while waiting for a click.').volatile(),
-  timeoutMs: z.natural().min(500).default(10000).description('Single relay HTTP timeout.').volatile(),
-  includeSubagents: z.boolean().default(true).description('Also mirror approvals raised by subagent sessions.').volatile(),
-  dryRun: z.boolean().default(false).description('Log the card instead of sending it.').volatile(),
-  allowReceipt: z.string().default('').description('Passive reply after an allow click; empty = no callback (silent).').volatile(),
-  denyReceipt: z.string().default('').description('Passive reply after a deny click; empty = no callback (silent).').volatile(),
-  translateEnglish: z.boolean().default(true).description('Translate English approval reasons to Chinese via the host model before rendering the card.').volatile(),
-  translateTimeoutMs: z.natural().min(200).default(4000).description('Translation budget; on timeout the original English is kept.').volatile(),
-  translateProvider: z.string().default('').description('Provider override for translation; empty = the host agentDefaultModel route.').volatile(),
-  translateModel: z.string().default('').description('Model override for translation; empty = the host agentDefaultModel route.').volatile(),
-})
-
-/** Volatile Config fields arrive as live references; .get() snapshots. */
-interface VolatileRef<T> {
-  get(): T
-}
-
-/** One setting as the Loader supplies it: a live reference, or a plain value in tests. */
-type MaybeRef<T> = T | VolatileRef<T>
-
-/** The runtime shape apply receives (every field volatile, every field optional). */
-export interface ApprovalQqConfig {
-  readonly enabled?: MaybeRef<boolean>
-  readonly relayUrl?: MaybeRef<string>
-  readonly sharedKey?: MaybeRef<string>
-  readonly deviceLabel?: MaybeRef<string>
-  readonly sendDelayMs?: MaybeRef<number>
-  readonly pollWaitSeconds?: MaybeRef<number>
-  readonly timeoutMs?: MaybeRef<number>
-  readonly includeSubagents?: MaybeRef<boolean>
-  readonly dryRun?: MaybeRef<boolean>
-  readonly allowReceipt?: MaybeRef<string>
-  readonly denyReceipt?: MaybeRef<string>
-  readonly translateEnglish?: MaybeRef<boolean>
-  readonly translateTimeoutMs?: MaybeRef<number>
-  readonly translateProvider?: MaybeRef<string>
-  readonly translateModel?: MaybeRef<string>
-}
-
-/** Normalized options with every default applied. */
-export interface ResolvedOptions {
-  enabled: boolean
+/** Normalized approval-card options with every default applied. */
+export interface ApprovalOptions {
+  approvalCard: boolean
   relayUrl: string
   sharedKey: string
   deviceLabel: string
   sendDelayMs: number
-  pollWaitSeconds: number
-  timeoutMs: number
-  includeSubagents: boolean
+  cardPollWaitSeconds: number
+  cardTimeoutMs: number
+  approvalIncludeSubagents: boolean
   dryRun: boolean
   allowReceipt: string
   denyReceipt: string
@@ -159,13 +120,6 @@ export interface ApprovalRequestLike {
   readonly signal?: AbortSignal
 }
 
-function unwrap<T>(value: MaybeRef<T> | undefined): T | undefined {
-  if (value !== null && typeof value === 'object' && typeof (value as VolatileRef<T>).get === 'function') {
-    return (value as VolatileRef<T>).get()
-  }
-  return value as T | undefined
-}
-
 function text(value: unknown, fallback: string): string {
   return typeof value === 'string' ? value : fallback
 }
@@ -195,27 +149,26 @@ function safeHostname(): string {
   }
 }
 
-/** Resolve the live config into one concrete option set. */
-export function resolveOptions(config: ApprovalQqConfig | undefined): ResolvedOptions {
-  const value = <T>(key: keyof ApprovalQqConfig): T | undefined => unwrap<T>(config?.[key] as MaybeRef<T> | undefined)
-  const relayUrl = expandEnv(value<string>('relayUrl')).replace(/\/+$/, '')
+/** Resolve the approval-card fields into one concrete option set. */
+export function resolveApprovalOptions(config: ApprovalRawConfig | undefined): ApprovalOptions {
+  const relayUrl = expandEnv(config?.relayUrl).replace(/\/+$/, '')
   return {
-    enabled: bool(value<boolean>('enabled'), false),
+    approvalCard: bool(config?.approvalCard, false),
     relayUrl: relayUrl === '' || /\/approval$/.test(relayUrl) ? relayUrl : relayUrl + '/approval',
     // Deliberately not expandEnv: the shared key is an explicit write-only secret.
-    sharedKey: text(value<string>('sharedKey'), ''),
-    deviceLabel: text(value<string>('deviceLabel'), '') || safeHostname(),
-    sendDelayMs: num(value<number>('sendDelayMs'), 1200),
-    pollWaitSeconds: Math.min(30, Math.max(1, num(value<number>('pollWaitSeconds'), 25, 1))),
-    timeoutMs: num(value<number>('timeoutMs'), 10000, 500),
-    includeSubagents: bool(value<boolean>('includeSubagents'), true),
-    dryRun: bool(value<boolean>('dryRun'), false),
-    allowReceipt: text(value<string>('allowReceipt'), ''),
-    denyReceipt: text(value<string>('denyReceipt'), ''),
-    translateEnglish: bool(value<boolean>('translateEnglish'), true),
-    translateTimeoutMs: Math.max(200, num(value<number>('translateTimeoutMs'), 4000, 200)),
-    translateProvider: text(value<string>('translateProvider'), ''),
-    translateModel: text(value<string>('translateModel'), ''),
+    sharedKey: text(config?.sharedKey, ''),
+    deviceLabel: text(config?.deviceLabel, '') || safeHostname(),
+    sendDelayMs: num(config?.sendDelayMs, 1200),
+    cardPollWaitSeconds: Math.min(30, Math.max(1, num(config?.cardPollWaitSeconds, 25, 1))),
+    cardTimeoutMs: num(config?.cardTimeoutMs, 10000, 500),
+    approvalIncludeSubagents: bool(config?.approvalIncludeSubagents, true),
+    dryRun: bool(config?.dryRun, false),
+    allowReceipt: text(config?.allowReceipt, ''),
+    denyReceipt: text(config?.denyReceipt, ''),
+    translateEnglish: bool(config?.translateEnglish, false),
+    translateTimeoutMs: Math.max(200, num(config?.translateTimeoutMs, 4000, 200)),
+    translateProvider: text(config?.translateProvider, ''),
+    translateModel: text(config?.translateModel, ''),
   }
 }
 
@@ -434,9 +387,9 @@ export function randomAskId(): string {
 
 /** What an answerer needs; everything injectable so the race is unit-testable. */
 export interface AnswererDeps {
-  config: () => ResolvedOptions
+  config: () => ApprovalOptions
   policyInfo?: () => ApprovalPolicyInfo | undefined
-  relay: (cfg: ResolvedOptions) => RelayClient | undefined
+  relay: (cfg: ApprovalOptions) => RelayClient | undefined
   now?: () => number
   sleep?: (ms: number) => Promise<void>
   randomId?: () => string
@@ -454,14 +407,14 @@ type PollOutcome =
  * Long-poll the relay until a click, a close, or an abort. Network failures
  * back off instead of ending the wait: the approval is still pending.
  */
-async function waitForClick(relay: RelayClient, askId: string, cfg: ResolvedOptions, signal?: AbortSignal, sleepFn?: (ms: number) => Promise<void>): Promise<PollOutcome> {
+async function waitForClick(relay: RelayClient, askId: string, cfg: ApprovalOptions, signal?: AbortSignal, sleepFn?: (ms: number) => Promise<void>): Promise<PollOutcome> {
   const nap = sleepFn ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   let failures = 0
   for (;;) {
     if (signal?.aborted) return { kind: 'aborted' }
     try {
       const before = Date.now()
-      const state = await relay.wait(askId, cfg.pollWaitSeconds, signal)
+      const state = await relay.wait(askId, cfg.cardPollWaitSeconds, signal)
       failures = 0
       if (state.state === 'clicked') return { kind: 'clicked', choice: state.choice }
       if (state.state === 'closed') return { kind: 'closed' }
@@ -510,8 +463,8 @@ export function gateWithdrawal(signal: AbortSignal | undefined): GateWithdrawal 
 export function createAnswerer(deps: AnswererDeps) {
   return async function answerer(request: ApprovalRequestLike, next: () => Promise<ApprovalOutcome>): Promise<ApprovalOutcome> {
     const cfg = deps.config()
-    if (!cfg.enabled || cfg.relayUrl === '' || cfg.sharedKey === '') return next()
-    if (!cfg.includeSubagents && request.agent?.session?.header?.origin === 'subagent') return next()
+    if (!cfg.approvalCard || cfg.relayUrl === '' || cfg.sharedKey === '') return next()
+    if (!cfg.approvalIncludeSubagents && request.agent?.session?.header?.origin === 'subagent') return next()
 
     const relay = deps.relay(cfg)
     if (!relay) return next()
@@ -579,14 +532,14 @@ export function createAnswerer(deps: AnswererDeps) {
     })
 
     if (cfg.dryRun) {
-      deps.log?.info('dsh-approval-qq: dryRun, would send askId=' + askId + ':\n' + markdown)
+      deps.log?.info('dsh-notify: dryRun, would send askId=' + askId + ':\n' + markdown)
       return downstream
     }
 
     try {
       await relay.create({ askId, markdown, device: cfg.deviceLabel })
     } catch (error) {
-      deps.log?.warn('dsh-approval-qq: card send failed, keeping the GUI chain: ' + String((error as Error)?.message ?? error))
+      deps.log?.warn('dsh-notify: card send failed, keeping the GUI chain: ' + String((error as Error)?.message ?? error))
       return downstream
     }
 
@@ -650,7 +603,7 @@ export function createAnswerer(deps: AnswererDeps) {
         outcome,
         receipt: winner.choice === 'allow' ? cfg.allowReceipt : cfg.denyReceipt,
       }).catch((error) => {
-        deps.log?.warn('dsh-approval-qq: settle failed: ' + String((error as Error)?.message ?? error))
+        deps.log?.warn('dsh-notify: settle failed: ' + String((error as Error)?.message ?? error))
       })
       // The click decided the request: close the prompts still open elsewhere
       // (the Web GUI card, its "awaiting approval" badge). After the relay
@@ -660,107 +613,5 @@ export function createAnswerer(deps: AnswererDeps) {
     } finally {
       pollAbort.abort()
     }
-  }
-}
-
-/**
- * Activate the component.
- * @param ctx - host Cordis context.
- * @param config - row config; volatile fields arrive as live references.
- */
-export function apply(ctx: Context, config: ApprovalQqConfig = {}): void {
-  const log = (ctx as unknown as { logger: Logger }).logger
-  const read = (): ResolvedOptions => resolveOptions(config)
-
-  const policyInfo = (): ApprovalPolicyInfo | undefined => {
-    const get = (ctx as unknown as { get?: (name: string) => unknown }).get
-    return typeof get === 'function' ? get('approvalPolicyInfo') as ApprovalPolicyInfo | undefined : undefined
-  }
-
-  const serviceOf = (serviceName: string): unknown => {
-    const get = (ctx as unknown as { get?: (key: string) => unknown }).get
-    return typeof get === 'function' ? get(serviceName) : undefined
-  }
-
-  const translationCache = new Map<string, string>()
-  const resolveModelRoute = (cfg: ResolvedOptions): ModelRoute | undefined => {
-    if (cfg.translateProvider !== '' && cfg.translateModel !== '') {
-      return { provider: cfg.translateProvider, model: cfg.translateModel }
-    }
-    try {
-      const selection = (serviceOf('agentDefaultModel') as {
-        currentSelection?: () => { provider?: unknown, model?: unknown }
-      } | undefined)?.currentSelection?.()
-      if (typeof selection?.provider === 'string' && typeof selection.model === 'string'
-        && selection.provider !== '' && selection.model !== '') {
-        return { provider: selection.provider, model: selection.model }
-      }
-    } catch {
-      // a missing or projecting service is not fatal: fall back to English
-    }
-    return undefined
-  }
-
-  const translate = async (source: string, budgetMs: number, signal?: AbortSignal): Promise<string | undefined> => {
-    const cached = translationCache.get(source)
-    if (cached !== undefined) return cached
-    const llm = serviceOf('llm') as LlmRuntime | undefined
-    if (!llm || typeof llm.stream !== 'function') return undefined
-    const route = resolveModelRoute(read())
-    if (route === undefined) {
-      log.warn('dsh-approval-qq: no model route for translation; keeping the English reason')
-      return undefined
-    }
-    try {
-      const translated = await translateToChinese(llm, route, source, { timeoutMs: budgetMs, signal })
-      if (translated === undefined) return undefined
-      if (translationCache.size >= 100) {
-        const oldest = translationCache.keys().next().value
-        if (oldest !== undefined) translationCache.delete(oldest)
-      }
-      translationCache.set(source, translated)
-      return translated
-    } catch (error) {
-      log.warn('dsh-approval-qq: translation failed: ' + String((error as Error)?.message ?? error))
-      return undefined
-    }
-  }
-
-  const answerer = createAnswerer({
-    config: read,
-    policyInfo,
-    relay: (cfg) => createRelayClient({ baseUrl: cfg.relayUrl, key: cfg.sharedKey, timeoutMs: cfg.timeoutMs }),
-    translate,
-    log,
-  })
-
-  const initial = read()
-  log.info(
-    'dsh-approval-qq: active (enabled=' + initial.enabled + ', relay=' + (initial.relayUrl === '' ? '<unset>' : initial.relayUrl) + ', '
-    + 'device=' + initial.deviceLabel + ', sendDelay=' + initial.sendDelayMs + 'ms, dryRun=' + initial.dryRun + ')',
-  )
-
-  const dispose = ctx.on('approval/request', answerer as never, { prepend: true })
-  ctx.effect(() => dispose)
-
-  // Share the relay coordinates with sibling components (dsh-notify's question
-  // card). The key stays in-process; it is never sent to a browser. A missing
-  // provide API or a competing provider just means the sibling keeps its own
-  // explicit configuration.
-  const provide = (ctx as unknown as { provide?: (name: string, value: unknown) => () => void }).provide
-  if (typeof provide === 'function') {
-    ctx.effect(() => {
-      try {
-        return provide.call(ctx, RELAY_SERVICE, {
-          relayInfo: (): ApprovalRelayInfo => {
-            const cfg = read()
-            return { relayUrl: cfg.relayUrl, sharedKey: cfg.sharedKey }
-          },
-        })
-      } catch (error) {
-        log.warn('dsh-approval-qq: cannot provide ' + RELAY_SERVICE + ': ' + String((error as Error)?.message ?? error))
-        return () => {}
-      }
-    })
   }
 }
