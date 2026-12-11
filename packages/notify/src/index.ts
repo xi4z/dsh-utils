@@ -120,6 +120,8 @@ const DEFAULTS = {
   questionCard: true,
   questionCardMaxOptions: 6,
   questionCardReceipt: '',
+  /** session id（glob，只支持 *）排除表：命中的会话不推提问卡（例如 QQ 渠道自带内联卡片）。 */
+  questionCardSkipSessions: [] as readonly string[],
   /** QQ relay, shared by the approval card and the question card. */
   relayUrl: '',
   sharedKey: '',
@@ -207,6 +209,7 @@ export const Config = z.object({
   questionCard: z.boolean().default(DEFAULTS.questionCard).description('Mirror a single-select question as a QQ card with one button per option; needs relayUrl and sharedKey.').volatile(),
   questionCardMaxOptions: z.natural().min(1).max(9).default(DEFAULTS.questionCardMaxOptions).description('Largest option list still carded; 9 fits three QQ keyboard rows.').volatile(),
   questionCardReceipt: z.string().default(DEFAULTS.questionCardReceipt).description('Passive reply after a click; {label} expands to the chosen option. Empty = silent.').volatile(),
+  questionCardSkipSessions: z.array(z.string()).default([...DEFAULTS.questionCardSkipSessions]).description('Session ids (glob, only * is a wildcard) whose questions must NOT be sent as cards — e.g. ["qq-*"] for channel sessions that render their own inline card.').volatile(),
   cardPollWaitSeconds: z.natural().min(1).max(30).default(DEFAULTS.cardPollWaitSeconds).description('Long-poll window while waiting for a card click.').volatile(),
   cardTimeoutMs: z.natural().min(500).default(DEFAULTS.cardTimeoutMs).description('Single relay HTTP timeout for both card types.').volatile(),
   approvalDelayMs: z.natural().default(DEFAULTS.approvalDelayMs).description('Approval debounce; an automatic decision inside it suppresses the push.').volatile(),
@@ -265,6 +268,7 @@ export interface NotifyConfig {
   readonly questionCard?: MaybeRef<boolean>
   readonly questionCardMaxOptions?: MaybeRef<number>
   readonly questionCardReceipt?: MaybeRef<string>
+  readonly questionCardSkipSessions?: MaybeRef<readonly string[]>
   readonly approvalDelayMs?: MaybeRef<number>
   readonly includeSubagents?: MaybeRef<boolean>
   readonly summaryChars?: MaybeRef<number>
@@ -299,6 +303,7 @@ interface Options extends ApprovalOptions {
   questionCard: boolean
   questionCardMaxOptions: number
   questionCardReceipt: string
+  questionCardSkipSessions: readonly string[]
   approvalDelayMs: number
   includeSubagents: boolean
   summaryChars: number
@@ -565,6 +570,9 @@ export function normalizeOptions(config: NotifyConfig | undefined): Options {
     questionCard: bool(value<boolean>('questionCard'), DEFAULTS.questionCard),
     questionCardMaxOptions: Math.min(9, Math.max(1, num(value<number>('questionCardMaxOptions'), DEFAULTS.questionCardMaxOptions, 1))),
     questionCardReceipt: str(value<string>('questionCardReceipt'), DEFAULTS.questionCardReceipt),
+    questionCardSkipSessions: Array.isArray(value<unknown>('questionCardSkipSessions'))
+      ? (value<unknown>('questionCardSkipSessions') as unknown[]).filter((entry): entry is string => typeof entry === 'string' && entry.trim() !== '').map(entry => entry.trim())
+      : [...DEFAULTS.questionCardSkipSessions],
     approvalDelayMs: num(value<number>('approvalDelayMs'), DEFAULTS.approvalDelayMs),
     includeSubagents: bool(value<boolean>('includeSubagents'), DEFAULTS.includeSubagents),
     summaryChars: num(value<number>('summaryChars'), DEFAULTS.summaryChars, 1),

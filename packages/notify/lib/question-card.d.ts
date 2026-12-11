@@ -85,9 +85,17 @@ export interface QuestionCardConfig {
     readonly cardPollWaitSeconds: number;
     readonly cardTimeoutMs: number;
     readonly questionCardReceipt: string;
+    /** session id glob 排除表（只支持 *）；命中则不推卡，交回下游（渠道自带卡片）。 */
+    readonly questionCardSkipSessions?: readonly string[];
     readonly deviceLabel: string;
     readonly dryRun: boolean;
 }
+/**
+ * Match one session id against a glob list. Only `*` is a wildcard, the whole
+ * string is anchored, and comparison is case-sensitive — same shape as the
+ * approval policy's `sessions` filter.
+ */
+export declare function matchesSessionGlob(sessionId: string, patterns: readonly string[] | undefined): boolean;
 /**
  * Decide whether one request can be answered by buttons.
  *

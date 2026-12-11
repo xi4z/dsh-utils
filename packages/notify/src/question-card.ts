@@ -92,8 +92,28 @@ export interface QuestionCardConfig {
   readonly cardPollWaitSeconds: number
   readonly cardTimeoutMs: number
   readonly questionCardReceipt: string
+  /** session id glob 排除表（只支持 *）；命中则不推卡，交回下游（渠道自带卡片）。 */
+  readonly questionCardSkipSessions?: readonly string[]
   readonly deviceLabel: string
   readonly dryRun: boolean
+}
+
+/**
+ * Match one session id against a glob list. Only `*` is a wildcard, the whole
+ * string is anchored, and comparison is case-sensitive — same shape as the
+ * approval policy's `sessions` filter.
+ */
+export function matchesSessionGlob(sessionId: string, patterns: readonly string[] | undefined): boolean {
+  if (!Array.isArray(patterns) || patterns.length === 0 || sessionId === '') return false
+  return patterns.some(pattern => {
+    if (typeof pattern !== 'string' || pattern === '') return false
+    const escaped = pattern.replace(/[.+^${}()|[\]\\?]/g, '\\$&').replace(/\*/g, '.*')
+    try {
+      return new RegExp(`^(?:${escaped})$`).test(sessionId)
+    } catch {
+      return false
+    }
+  })
 }
 
 /**
@@ -324,6 +344,8 @@ export function createQuestionCardAnswerer(deps: QuestionCardAnswererDeps) {
     if (!cfg.enabled || !cfg.notifyOnQuestion || !cfg.questionCard) return next()
     const plan = planQuestionCard(request, cfg.questionCardMaxOptions)
     if (!plan) return next()
+    // 渠道自带问答卡的会话（例如 QQ 渠道的 qq-* 会话）排除在 relay 卡片之外。
+    if (matchesSessionGlob(plan.sessionId, cfg.questionCardSkipSessions)) return next()
     const relay = deps.relay(cfg)
     if (!relay) return next()
 

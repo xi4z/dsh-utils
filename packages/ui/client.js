@@ -128,6 +128,7 @@ window.__ModuleLoader__.load({
       { key: 'questionCard', label: '提问发成带选项按钮的 QQ 卡片', kind: 'boolean', hint: '单题单选的提问推成 QQ 卡片，每个选项一个按钮，点一下直接作答；多题/多选/自定义答案仍走网页。没有 relay 时自动回退文本通知。' },
       { key: 'questionCardMaxOptions', label: '最多几个选项发按钮', kind: 'number', min: 1, max: 9, hint: '超过这个数量的选项列表回退文本通知；9 = 三行 QQ 键盘。' },
       { key: 'questionCardReceipt', label: '点击后的回执', kind: 'text', hint: '留空 = 静默；支持 {label}，例如「✅ 已回答：{label}」。' },
+      { key: 'questionCardSkipSessions', label: '不发提问卡的会话', kind: 'lines', hint: '按 session id 的 glob 排除（只支持 *），每行一个。例：qq-* 让 QQ 渠道会话用自己的内联卡片，避免同一提问到达两张卡。' },
     ]
 
     const REMOTE_FIELDS = [

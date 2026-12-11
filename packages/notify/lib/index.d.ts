@@ -101,6 +101,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     questionCard: z<boolean, boolean, "volatile-defined">;
     questionCardMaxOptions: z<number, number, "volatile-defined">;
     questionCardReceipt: z<string, string, "volatile-defined">;
+    questionCardSkipSessions: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
     cardPollWaitSeconds: z<number, number, "volatile-defined">;
     cardTimeoutMs: z<number, number, "volatile-defined">;
     approvalDelayMs: z<number, number, "volatile-defined">;
@@ -146,6 +147,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     questionCard: z<boolean, boolean, "volatile-defined">;
     questionCardMaxOptions: z<number, number, "volatile-defined">;
     questionCardReceipt: z<string, string, "volatile-defined">;
+    questionCardSkipSessions: z<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
     cardPollWaitSeconds: z<number, number, "volatile-defined">;
     cardTimeoutMs: z<number, number, "volatile-defined">;
     approvalDelayMs: z<number, number, "volatile-defined">;
@@ -201,6 +203,7 @@ export interface NotifyConfig {
     readonly questionCard?: MaybeRef<boolean>;
     readonly questionCardMaxOptions?: MaybeRef<number>;
     readonly questionCardReceipt?: MaybeRef<string>;
+    readonly questionCardSkipSessions?: MaybeRef<readonly string[]>;
     readonly approvalDelayMs?: MaybeRef<number>;
     readonly includeSubagents?: MaybeRef<boolean>;
     readonly summaryChars?: MaybeRef<number>;
@@ -234,6 +237,7 @@ interface Options extends ApprovalOptions {
     questionCard: boolean;
     questionCardMaxOptions: number;
     questionCardReceipt: string;
+    questionCardSkipSessions: readonly string[];
     approvalDelayMs: number;
     includeSubagents: boolean;
     summaryChars: number;

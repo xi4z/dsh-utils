@@ -18,6 +18,26 @@
  */
 import { randomBytes } from 'node:crypto';
 /**
+ * Match one session id against a glob list. Only `*` is a wildcard, the whole
+ * string is anchored, and comparison is case-sensitive — same shape as the
+ * approval policy's `sessions` filter.
+ */
+export function matchesSessionGlob(sessionId, patterns) {
+    if (!Array.isArray(patterns) || patterns.length === 0 || sessionId === '')
+        return false;
+    return patterns.some(pattern => {
+        if (typeof pattern !== 'string' || pattern === '')
+            return false;
+        const escaped = pattern.replace(/[.+^${}()|[\]\\?]/g, '\\$&').replace(/\*/g, '.*');
+        try {
+            return new RegExp(`^(?:${escaped})$`).test(sessionId);
+        }
+        catch {
+            return false;
+        }
+    });
+}
+/**
  * Decide whether one request can be answered by buttons.
  *
  * The answer batch must name every question of the call, and one button can
@@ -193,6 +213,9 @@ export function createQuestionCardAnswerer(deps) {
             return next();
         const plan = planQuestionCard(request, cfg.questionCardMaxOptions);
         if (!plan)
+            return next();
+        // 渠道自带问答卡的会话（例如 QQ 渠道的 qq-* 会话）排除在 relay 卡片之外。
+        if (matchesSessionGlob(plan.sessionId, cfg.questionCardSkipSessions))
             return next();
         const relay = deps.relay(cfg);
         if (!relay)

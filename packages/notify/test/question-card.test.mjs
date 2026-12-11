@@ -11,6 +11,7 @@ import {
   createQuestionCardAnswerer,
   createQuestionRelayClient,
   planQuestionCard,
+  matchesSessionGlob,
   renderQuestionCard,
   renderReceipt,
 } from '../lib/question-card.js'
@@ -221,4 +222,29 @@ test('relay client posts choices and reads a click', async () => {
   } finally {
     await new Promise((resolve) => server.close(resolve))
   }
+})
+
+test('a session in the skip list is never carded', async () => {
+  const relay = fakeRelay()
+  const answerer = createQuestionCardAnswerer({
+    config: () => ({ ...CONFIG, questionCardSkipSessions: ['qq-*'] }),
+    relay: () => relay,
+    sleep: async () => {},
+  })
+  const request = {
+    ...REQUEST,
+    agent: { id: 'qq-1234abcd', session: { header: { cwd: '/root/core' } } },
+  }
+  const answer = await answerer(request, async () => ({ answers: [{ id: 'q1', selected: ['A'] }] }))
+  assert.deepEqual(answer, { answers: [{ id: 'q1', selected: ['A'] }] })
+  assert.equal(relay.calls.create.length, 0)
+})
+
+test('the skip list is anchored and only * is a wildcard', () => {
+  assert.equal(matchesSessionGlob('qq-abc', ['qq-*']), true)
+  assert.equal(matchesSessionGlob('session-qq-abc', ['qq-*']), false)
+  assert.equal(matchesSessionGlob('qq-abc', []), false)
+  assert.equal(matchesSessionGlob('qq-abc', undefined), false)
+  assert.equal(matchesSessionGlob('a.b', ['a.b']), true)
+  assert.equal(matchesSessionGlob('axb', ['a.b']), false)
 })

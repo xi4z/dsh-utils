@@ -6,7 +6,7 @@ DeepSeek Harness 的工具 bundle。根包 `@xi4z/dsh-utils` 只做拼装：`cor
 |---|---|---|---|
 | utils-agents | `utils-agents` | `@xi4z/dsh-utils-utils-agents` | 技能与预设的宿主：嵌套 `SKILL.md` 发现、模型可见性开关、按预设管理 skills、技能仓库与 AGENTS.md，以及供模型自改预设/技能的缓冲区工具 |
 | 无人值守审批门控 | `dsh-approval-policy` | `@xi4z/dsh-utils-approval-policy` | 给审批请求设应答窗口，超时 fail-closed；对外发布窗口读数 |
-| 会话通知与 QQ 卡片 | `dsh-notify` | `@xi4z/dsh-utils-notify` | 会话结束 / 等授权 / 等回答时经 Gotify 网关推送 markdown 排版的固定正文（加粗字段、行内代码、回复引用块）与「跳转至会话」文字超链接；同一行还负责 QQ 审批卡片（允许／拒绝按钮，点击回填审批结论）和单题单选的提问卡片（每个选项一个按钮，点一下直接作答），两张卡片共用一套 relay |
+| 会话通知与 QQ 卡片 | `dsh-notify` | `@xi4z/dsh-utils-notify` | 会话结束 / 等授权 / 等回答时经 Gotify 网关推送 markdown 排版的固定正文（加粗字段、行内代码、回复引用块）与「跳转至会话」文字超链接；同一行还负责 QQ 审批卡片（允许／拒绝按钮，点击回填审批结论）和单题单选的提问卡片（每个选项一个按钮，点一下直接作答），两张卡片共用一套 relay；提问卡片可用 `questionCardSkipSessions`（session id glob）排除指定会话，让自带内联卡片的渠道不再重复推送 |
 | 反向代理入口 | `dsh-remote` | `@xi4z/dsh-utils-remote` | 本机回环反代：Host/Origin 改写后转发给 DSH Web，供自备隧道发布界面；desktop profile 保持原版桌面 UI 并由宿主自举首次鉴权 |
 | 浏览器界面 | `utils-ui` | `@xi4z/dsh-utils-ui` | 各宿主行的配置页 + 右侧栏 utils-agents 面板；宿主侧只有空 `apply()` |
 | 上游流失败重试 | `dsh-retry` | `@xi4z/dsh-utils-retry` | 模型流以配置的上游错误（默认 `upstream SSE stream`）结束时，在同一个 agent step 内按有界指数退避自动重试 |
