@@ -27,10 +27,12 @@ import { importNativePresets, nativePresetView, publishPresets } from './native.
 import { createUpdateChecker, startUpdateWatcher } from './update.js';
 import { SKILL_DISCOVERY_DEFAULTS, applySkillDiscovery, } from './skill-discovery.js';
 import { startSkillRepositoryUpdater } from './skill-repo-updater.js';
+import { materializePresets, pullBuffer } from './buffer.js';
+import { registerSelfTools } from './self-tools.js';
 import { ROUTE_PATH as SKILL_PANEL_ROUTE, applySkillPanel, } from './skill-panel.js';
 export const name = 'utils-agents';
 /** The merged component still needs the host skill registry. */
-export const inject = ['skills'];
+export const inject = ['skills', 'tools'];
 /** Exact Connection routes owned by this component. */
 export const ROUTE_PATHS = {
     list: '/api/dsh-utils/utils-agents/list',
@@ -133,6 +135,15 @@ export function apply(ctx, config = {}) {
     // ones into the preset home and removes the ones it no longer carries.
     startSkillRepositoryUpdater(ctx, {
         invalidateSkills: () => discovery.refresh(),
+        syncBuffer: async () => {
+            const options = normalizeOptions(config);
+            const pulled = await pullBuffer(ctx, options);
+            if (!pulled.ok || pulled.skipped === true)
+                return;
+            const count = await materializePresets(ctx, options);
+            if (count > 0)
+                await legacy.ensure();
+        },
         syncPresets: async () => {
             const payload = await autoSyncSharedPresets(ctx, normalizeOptions(config));
             const synced = payload.results.filter((result) => result.error === undefined);
@@ -141,6 +152,12 @@ export function apply(ctx, config = {}) {
             await legacy.ensure();
             ctx.logger.info('utils-agents: auto-synced ' + synced.length + ' shared preset(s), removed ' + payload.removed.length + ' from configured repositories');
         },
+    });
+    // Model-facing self-editing tools: they only touch the component's buffer and
+    // publish through git; the loaded preset copies are refreshed after a push.
+    registerSelfTools(ctx, {
+        options: () => normalizeOptions(config),
+        refresh: async () => { await legacy.ensure(); },
     });
     const updates = createUpdateChecker(ctx, () => normalizeOptions(config));
     startUpdateWatcher(ctx, updates, () => normalizeOptions(config));

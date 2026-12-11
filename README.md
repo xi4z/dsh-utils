@@ -4,7 +4,7 @@ DeepSeek Harness 的工具 bundle。根包 `@xi4z/dsh-utils` 只做拼装：`cor
 
 | 组件 | 行 id | 包 | 作用 |
 |---|---|---|---|
-| utils-agents | `utils-agents` | `@xi4z/dsh-utils-utils-agents` | 技能与预设的宿主：嵌套 `SKILL.md` 发现、模型可见性开关，以及按预设管理 skills、技能仓库与 AGENTS.md |
+| utils-agents | `utils-agents` | `@xi4z/dsh-utils-utils-agents` | 技能与预设的宿主：嵌套 `SKILL.md` 发现、模型可见性开关、按预设管理 skills、技能仓库与 AGENTS.md，以及供模型自改预设/技能的缓冲区工具 |
 | 无人值守审批门控 | `dsh-approval-policy` | `@xi4z/dsh-utils-approval-policy` | 给审批请求设应答窗口，超时 fail-closed；对外发布窗口读数 |
 | 会话通知与 QQ 卡片 | `dsh-notify` | `@xi4z/dsh-utils-notify` | 会话结束 / 等授权 / 等回答时经 Gotify 网关推送 markdown 排版的固定正文（加粗字段、行内代码、回复引用块）与「跳转至会话」文字超链接；同一行还负责 QQ 审批卡片（允许／拒绝按钮，点击回填审批结论）和单题单选的提问卡片（每个选项一个按钮，点一下直接作答），两张卡片共用一套 relay |
 | 反向代理入口 | `dsh-remote` | `@xi4z/dsh-utils-remote` | 本机回环反代：Host/Origin 改写后转发给 DSH Web，供自备隧道发布界面；desktop profile 保持原版桌面 UI 并由宿主自举首次鉴权 |
@@ -255,6 +255,30 @@ node -p "require('/root/.dsh/profiles/web/node_modules/@xi4z/dsh-utils-remote/pa
 目录预设注册：宿主启动、首次打开面板或点「刷新」时，把每个含 `agent.cordis.yml` 的目录注册成真正的 agent preset。注册时由插件自己解析这份组合（`js-yaml` + 与宿主 Include 相同的 `!!js` 方言），把插件行直接交给注册表，在 **profile 目录**这一解析基下挂载——预设目录里没有 `node_modules`，所以不能靠 `cordis:include` 让宿主从预设目录解析插件（那样每一行都会 `ERR_MODULE_NOT_FOUND`，面板只会看到 `never started`）。注册成功后 DSH 的预设选择器就能选到它；加载失败会在面板列出 `broken` 诊断。新增目录不必重启，面板「刷新」即补注册；组合内容或 `preset.yml` 变化会在下一次「刷新」时注销旧定义并重新注册（解析失败则保留正在运行的旧定义并在面板报错，删掉组合文件会注销该预设）。注册时会按 `presetSkillsRecursive`（默认开）在内存里追加预设作用域的递归发现行，见上文「预设独占技能的递归发现」；`agent.cordis.yml` 本身不被改写。
 
 预设来自 `$DSH_HOME/.agent-presets/<id>/`、`$DSH_AGENTS_HOME/.agent-presets/<id>/` 与 `presetDirs`，顶部显示 `preset.yml` 的 name/description。「全局 / 项目」视图列出 `$DSH_HOME/AGENTS.md`、`$DSH_AGENTS_HOME/AGENTS.md`，以及项目根到当前目录的 `AGENTS.md` / `CLAUDE.md`（含 `.local` 变体）链；`scanNestedAgents` 再向下递归。全局/项目 AGENTS.md 由 `dsh-agent-instructions` 读取。
+
+### 自改缓冲区与模型工具
+
+组件会在 `$DSH_HOME/storages/dsh-utils-agents/buffer/` 维护一份自己的 checkout（缓冲区），
+从 `utils.json` 的 `skillRepositories[0]` 拉取（clone 或 fetch + `merge --ff-only`，仓库脏时跳过）。
+当前会话的预设由 `session.header.agentPreset` 决定，模型只能编辑缓冲区里该预设目录
+（含它的 `skills/`）。
+
+**只有推送之后才生效**：`publish` 先把该预设路径提交、`git push`，成功后才把预设物化到
+`$DSH_HOME/.agent-presets/<id>` 并重新注册；没推送的编辑只是缓冲区里的草稿。配置仓库的
+自动预设同步会跳过缓冲区里已有的预设，不会用工作区内容把它们覆盖回去。
+
+工具只在配置了 Skill 仓库、且当前会话有目录预设时出现：
+
+| 工具 | 作用 |
+|---|---|
+| `preset_self_list` | 列出当前预设（含 `skills/`）在缓冲区里的文件 |
+| `preset_self_read` | 读一个文件 |
+| `preset_self_write` | 写/新建一个文件（草稿） |
+| `preset_self_delete` | 删一个文件（草稿，只允许文件） |
+| `preset_self_sync` | `status` / `pull` / `publish`；`publish` 只提交当前预设并推送 |
+
+边界：路径必须落在 `<缓冲区>/.dsh/preset/<当前预设>/` 内，绝对路径、`..` 与符号链接会被拒绝，
+单次读写上限 512 KiB；缓冲区不修改 `utils.json`、插件代码，也不直接写已经加载的预设副本。
 
 #### 技能仓库同步
 

@@ -26,6 +26,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { scanSkills } from './presets.js';
 import { readRepoState, targetPath } from './git.js';
 import { readUtilsConfig } from './utils-config.js';
+import { bufferPresetIds } from './buffer.js';
 import { BODY_LIMIT_BYTES, IGNORED_DIRS, AgentsError, directoryOf, dshHome, errorMessage, exists, expandAbsolute, insideJoin, isInside, stringList, agentsStorageDir, } from './util.js';
 /** Per-file copy ceiling; larger files are skipped, not truncated. */
 const SHARED_MAX_BYTES = BODY_LIMIT_BYTES;
@@ -102,6 +103,9 @@ export async function syncSharedPresets(ctx, options, preset, body) {
  */
 export async function autoSyncSharedPresets(ctx, options) {
     const manifest = await readManifest();
+    // Presets carried by the self-edit buffer are published through that buffer;
+    // a checkout in the configured repository must never overwrite them.
+    const bufferIds = await bufferPresetIds();
     const view = await sharedPresetView(ctx, options, null);
     const repoRoots = await readableSharedRoots(view.sources);
     const carried = new Set();
@@ -114,6 +118,8 @@ export async function autoSyncSharedPresets(ctx, options) {
     const removed = [];
     const localRoot = join(dshHome(), '.agent-presets');
     for (const [id, entry] of Object.entries(manifest.presets)) {
+        if (bufferIds.has(id))
+            continue;
         if (carried.has(id) || options.builtinPresets.includes(id) || RESERVED_IDS.has(id))
             continue;
         if (sharedPresetId(id) === null)
@@ -141,7 +147,8 @@ export async function autoSyncSharedPresets(ctx, options) {
         .filter((source) => source.kind === 'global-repo' && source.exists)
         .flatMap((source) => source.presets)
         .filter((row) => !options.builtinPresets.includes(row.id))
-        .filter((row) => row.status === 'new' || row.status === 'update');
+        .filter((row) => row.status === 'new' || row.status === 'update')
+        .filter((row) => !bufferIds.has(row.id));
     // A preset that is already identical must still be recorded as managed, or a
     // later repository deletion could not be told apart from a local-only preset.
     let ownershipChanged = false;
@@ -149,7 +156,7 @@ export async function autoSyncSharedPresets(ctx, options) {
         if (source.kind !== 'global-repo' || !source.exists)
             continue;
         for (const row of source.presets) {
-            if (row.status !== 'same' || options.builtinPresets.includes(row.id))
+            if (row.status !== 'same' || options.builtinPresets.includes(row.id) || bufferIds.has(row.id))
                 continue;
             if (manifest.presets[row.id] !== undefined)
                 continue;

@@ -66,6 +66,8 @@ import {
   type SkillDiscoveryConfig,
 } from './skill-discovery.js'
 import { startSkillRepositoryUpdater } from './skill-repo-updater.js'
+import { materializePresets, pullBuffer } from './buffer.js'
+import { registerSelfTools } from './self-tools.js'
 import {
   ROUTE_PATH as SKILL_PANEL_ROUTE,
   applySkillPanel,
@@ -75,7 +77,7 @@ import {
 export const name = 'utils-agents'
 
 /** The merged component still needs the host skill registry. */
-export const inject = ['skills']
+export const inject = ['skills', 'tools']
 
 /** Raw row config: agents settings plus the merged discovery and visibility fields. */
 export interface UtilsAgentsConfig extends AgentsConfig, SkillDiscoveryConfig, SkillPanelConfig {}
@@ -197,6 +199,13 @@ export function apply(ctx: Context, config: UtilsAgentsConfig = {}): void {
   // ones into the preset home and removes the ones it no longer carries.
   startSkillRepositoryUpdater(ctx, {
     invalidateSkills: () => discovery.refresh(),
+    syncBuffer: async () => {
+      const options = normalizeOptions(config)
+      const pulled = await pullBuffer(ctx, options)
+      if (!pulled.ok || pulled.skipped === true) return
+      const count = await materializePresets(ctx, options)
+      if (count > 0) await legacy.ensure()
+    },
     syncPresets: async () => {
       const payload = await autoSyncSharedPresets(ctx, normalizeOptions(config))
       const synced = payload.results.filter((result) => result.error === undefined)
@@ -204,6 +213,12 @@ export function apply(ctx: Context, config: UtilsAgentsConfig = {}): void {
       await legacy.ensure()
       ctx.logger.info('utils-agents: auto-synced ' + synced.length + ' shared preset(s), removed ' + payload.removed.length + ' from configured repositories')
     },
+  })
+  // Model-facing self-editing tools: they only touch the component's buffer and
+  // publish through git; the loaded preset copies are refreshed after a push.
+  registerSelfTools(ctx, {
+    options: () => normalizeOptions(config),
+    refresh: async () => { await legacy.ensure() },
   })
   const updates = createUpdateChecker(ctx, () => normalizeOptions(config))
   startUpdateWatcher(ctx, updates, () => normalizeOptions(config))

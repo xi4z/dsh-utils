@@ -45,8 +45,15 @@ function fakeConnection() {
 
 function fakeCtx(connection, cwd, registry, profileDir) {
   const effects = []
+  const registeredTools = []
   const services = {
     connection,
+    tools: {
+      register(definition) {
+        registeredTools.push(definition)
+        return () => {}
+      },
+    },
     agents: { get: (id) => id === 'test' ? { session: { header: { cwd, agentPreset: 'demo' } } } : undefined },
     workingDirectory: { ensure: async () => cwd },
     agentPresets: registry,
@@ -54,6 +61,8 @@ function fakeCtx(connection, cwd, registry, profileDir) {
   const servicesWithProfile = { ...services, profileContext: { dir: profileDir } }
   const ctx = {
     effects,
+    tools: services.tools,
+    registeredTools,
     get(name) {
       return servicesWithProfile[name]
     },
@@ -196,7 +205,7 @@ function fileByLabel(files, label) {
 
 test('the merged component exports one identity and one config schema', () => {
   assert.equal(name, 'utils-agents')
-  assert.deepEqual(inject, ['skills'])
+  assert.deepEqual(inject, ['skills', 'tools'])
   assert.equal(typeof Config, 'function')
   const resolved = Config({})
   assert.deepEqual(resolved.disabledSkills.get(), [])

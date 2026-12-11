@@ -38,6 +38,8 @@ export interface SkillRepositoryUpdaterHooks {
   readonly invalidateSkills: () => void
   /** Copy presets carried by the configured repositories into the preset home. */
   readonly syncPresets: () => Promise<void>
+  /** Pull the component-owned self-edit buffer and refresh its loaded copies. */
+  readonly syncBuffer?: () => Promise<void>
 }
 
 /**
@@ -75,6 +77,13 @@ export function startSkillRepositoryUpdater(ctx: Context, hooks: SkillRepository
         if (results.some((result) => result.changed)) hooks.invalidateSkills()
         for (const result of results) {
           if (result.skipped) ctx.logger.debug('utils-agents: ' + result.targetDir + ': ' + result.message)
+        }
+        if (hooks.syncBuffer !== undefined) {
+          try {
+            await hooks.syncBuffer()
+          } catch (error) {
+            ctx.logger.warn('utils-agents: buffer refresh failed: ' + errorMessage(error))
+          }
         }
       }
       if (snapshot.config.autoSyncPresets && snapshot.config.skillRepositories.length > 0) {

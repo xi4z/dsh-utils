@@ -28,6 +28,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { scanSkills } from './presets.js'
 import { readRepoState, targetPath } from './git.js'
 import { readUtilsConfig } from './utils-config.js'
+import { bufferPresetIds } from './buffer.js'
 import {
   BODY_LIMIT_BYTES,
   IGNORED_DIRS,
@@ -209,6 +210,9 @@ export interface AutoPresetSyncPayload extends SharedSyncPayload {
  */
 export async function autoSyncSharedPresets(ctx: Context, options: Options): Promise<AutoPresetSyncPayload> {
   const manifest = await readManifest()
+  // Presets carried by the self-edit buffer are published through that buffer;
+  // a checkout in the configured repository must never overwrite them.
+  const bufferIds = await bufferPresetIds()
   const view = await sharedPresetView(ctx, options, null)
   const repoRoots = await readableSharedRoots(view.sources)
   const carried = new Set<string>()
@@ -220,6 +224,7 @@ export async function autoSyncSharedPresets(ctx: Context, options: Options): Pro
   const removed: string[] = []
   const localRoot = join(dshHome(), '.agent-presets')
   for (const [id, entry] of Object.entries(manifest.presets)) {
+    if (bufferIds.has(id)) continue
     if (carried.has(id) || options.builtinPresets.includes(id) || RESERVED_IDS.has(id)) continue
     if (sharedPresetId(id) === null) continue
     if (entry.source === '' || ![...repoRoots].some((root) => entry.source === root || isInside(root, entry.source))) continue
@@ -245,13 +250,14 @@ export async function autoSyncSharedPresets(ctx: Context, options: Options): Pro
     .flatMap((source) => source.presets)
     .filter((row) => !options.builtinPresets.includes(row.id))
     .filter((row) => row.status === 'new' || row.status === 'update')
+    .filter((row) => !bufferIds.has(row.id))
   // A preset that is already identical must still be recorded as managed, or a
   // later repository deletion could not be told apart from a local-only preset.
   let ownershipChanged = false
   for (const source of view.sources) {
     if (source.kind !== 'global-repo' || !source.exists) continue
     for (const row of source.presets) {
-      if (row.status !== 'same' || options.builtinPresets.includes(row.id)) continue
+      if (row.status !== 'same' || options.builtinPresets.includes(row.id) || bufferIds.has(row.id)) continue
       if (manifest.presets[row.id] !== undefined) continue
       const files = (await collectFiles(ctx, row.sourcePath)).map((file) => file.rel)
       manifest.presets[row.id] = { source: row.sourceRoot, syncedAt: new Date().toISOString(), files }

@@ -67,6 +67,14 @@ export function startSkillRepositoryUpdater(ctx, hooks) {
                     if (result.skipped)
                         ctx.logger.debug('utils-agents: ' + result.targetDir + ': ' + result.message);
                 }
+                if (hooks.syncBuffer !== undefined) {
+                    try {
+                        await hooks.syncBuffer();
+                    }
+                    catch (error) {
+                        ctx.logger.warn('utils-agents: buffer refresh failed: ' + errorMessage(error));
+                    }
+                }
             }
             if (snapshot.config.autoSyncPresets && snapshot.config.skillRepositories.length > 0) {
                 try {
